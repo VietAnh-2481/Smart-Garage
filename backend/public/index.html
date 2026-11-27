@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32 Smart Garage · Dashboard</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#0a1020;--card:#131e33;--line:#293650;--muted:#91a0bb;--text:#edf4ff;--cyan:#53d9e8;--green:#35d49a;--orange:#ffb454;--red:#ff667a}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 10% 0%,#19345a,transparent 42%),var(--bg);font:14px system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--text)}
+main{max-width:1180px;margin:auto;padding:22px 16px}
+h1{font-size:22px;margin:2px 0}h3{font-size:15px;margin:0}
+.eyebrow{color:var(--cyan);font-size:10px;letter-spacing:2px;font-weight:800}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{border:1px solid var(--line);border-radius:99px;padding:6px 11px;font-size:12px;color:var(--muted)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--red)}
+.dot.ok{background:var(--green)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+.cols{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;margin-bottom:14px}
+.cols3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:14px}
+.card{background:linear-gradient(145deg,#141f34,#101829);border:1px solid var(--line);border-radius:16px;padding:16px;min-width:0}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px}
+.label{font-size:11px;color:var(--muted);font-weight:700;letter-spacing:1px}
+.value{font-size:30px;font-weight:800;margin:10px 0 4px}
+.unit{font-size:14px;color:var(--muted);font-weight:500}
+.sub,.muted{font-size:12px;color:var(--muted)}
+.seg{display:grid;grid-auto-flow:column;background:#0b1221;border-radius:11px;padding:4px;gap:4px;margin-bottom:10px}
+.seg button,.btn{border:0;border-radius:9px;padding:10px;cursor:pointer;font-weight:700;color:var(--muted);background:transparent;font-size:13px}
+.seg button.active{background:#2a3b5b;color:#fff}
+.btn{width:100%;background:#1a2b47;border:1px solid #344c70;color:#e4eeff;margin-bottom:8px}
+.btn.primary{background:#1f5e4b}.btn.danger{background:#5a2232}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #202d45;gap:8px}
+.row:last-child{border:0}
+.tag{border-radius:99px;padding:3px 9px;font-size:11px;font-weight:800;background:#2a3041;color:#9aa9c4;white-space:nowrap}
+.tag.on{background:#12382f;color:#75e6bd}.tag.bad{background:#421d2a;color:#ffabb6}
+input,select{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);background:#0b1221;color:var(--text);font-size:14px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+canvas{width:100%;height:220px;display:block}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid #202d45;vertical-align:top}
+th{color:var(--muted);font-weight:700}
+.scroll{max-height:320px;overflow:auto}
+.banner{background:#421d2a;border:1px solid #743447;color:#ffabb6;border-radius:12px;padding:10px 12px;margin-bottom:14px;display:none}
+.alarm{background:#5a1a28;border:1px solid #a33a50;border-radius:14px;padding:14px;margin-bottom:14px;display:none;font-weight:800;font-size:18px;color:#ffd5db}
+.login{max-width:360px;margin:12vh auto}
+.err{color:var(--red);font-size:13px;min-height:18px;margin:6px 0}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#1a2b47;border:1px solid #3a5278;border-radius:10px;padding:11px 15px;opacity:0;transition:.2s;pointer-events:none}
+.toast.show{opacity:1}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}.cols,.cols3{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<!-- ============ MÀN ĐĂNG NHẬP ============ -->
+<section id="loginView" class="login" hidden>
+  <div class="card">
+    <div class="eyebrow">IOT CONTROL CENTER</div>
+    <h1 style="margin-bottom:14px">ESP32 Smart Garage</h1>
+    <form id="loginForm">
+      <label class="sub">Tên đăng nhập</label>
+      <input id="lu" autocomplete="username" value="admin" style="margin:5px 0 10px">
+      <label class="sub">Mật khẩu</label>
+      <input id="lp" type="password" autocomplete="current-password" style="margin:5px 0 4px">
+      <div class="err" id="loginErr"></div>
+      <button class="btn primary" type="submit">Đăng nhập</button>
+    </form>
+  </div>
+</section>
+
+<!-- ============ DASHBOARD ============ -->
+<main id="appView" hidden>
+  <header class="top">
+    <div><div class="eyebrow">IOT CONTROL CENTER · WEB</div><h1>ESP32 Smart Garage</h1></div>
+    <div class="pills">
+      <span class="pill"><span class="dot" id="dWs"></span>Backend</span>
+      <span class="pill"><span class="dot" id="dBroker"></span>MQTT Broker</span>
+      <span class="pill"><span class="dot" id="dDevice"></span>ESP32</span>
+      <span class="pill" id="who">--</span>
+      <button class="btn" style="width:auto;margin:0;padding:6px 12px" id="logout">Đăng xuất</button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+  <div class="alarm" id="alarmBox">🚨 BÁO ĐỘNG! PIR phát hiện chuyển động khi đang bật bảo vệ.</div>
+
+  <section class="grid">
+    <div class="card"><div class="label">NHIỆT ĐỘ</div><div class="value" style="color:var(--orange)"><span id="temp">--</span><span class="unit"> °C</span></div><div class="sub" id="tempSub">DHT11</div></div>
+    <div class="card"><div class="label">ĐỘ ẨM</div><div class="value" style="color:var(--cyan)"><span id="hum">--</span><span class="unit"> %</span></div><div class="sub">Không khí</div></div>
+    <div class="card"><div class="label">QUẠT</div><div class="value" id="fanV">--</div><div class="sub" id="modeV">--</div></div>
+    <div class="card"><div class="label">AN NINH</div><div class="value" id="secV">--</div><div class="sub" id="motionV">--</div></div>
+  </section>
+
+  <section class="cols">
+    <div class="card">
+      <div class="head"><h3>Lịch sử nhiệt độ & độ ẩm (từ database)</h3><span class="sub" id="statsTxt"></span></div>
+      <canvas id="chart"></canvas>
+      <div class="sub" style="margin-top:6px"><span style="color:var(--orange)">━</span> Nhiệt độ (°C) &nbsp; <span style="color:var(--cyan)">━</span> Độ ẩm (%)</div>
+    </div>
+    <div class="card">
+      <div class="head"><h3>🌀 Quạt</h3><span class="tag" id="fanTag">--</span></div>
+      <div class="seg"><button data-mode="AUTO">⚙ AUTO</button><button data-mode="MANUAL">☝ MANUAL</button></div>
+      <button class="btn" id="fanBtn">Bật quạt</button>
+      <p class="muted" id="fanHint"></p>
+      <div class="head" style="margin-top:14px"><h3>🔐 An ninh</h3><span class="tag" id="secTag">--</span></div>
+      <button class="btn primary" id="armBtn">Bật bảo vệ</button>
+      <button class="btn danger" id="disarmBtn">Tắt còi / tắt bảo vệ</button>
+      <p class="muted">Thẻ NFC gần nhất: <b id="card">--</b></p>
+    </div>
+  </section>
+
+  <section class="cols3">
+    <div class="card">
+      <div class="head"><h3>💡 Vòng LED</h3><span class="tag" id="ringTag">--</span></div>
+      <div class="seg"><button data-ring="AUTO">AUTO</button><button data-ring="ON">BẬT</button><button data-ring="OFF">TẮT</button></div>
+      <div class="head" style="margin:12px 0 8px"><h3>⏰ Hẹn giờ</h3><span class="tag" id="schTag">--</span></div>
+      <div class="two"><input type="time" id="schStart"><input type="time" id="schEnd"></div>
+      <button class="btn primary" id="schSave">Lưu lịch</button>
+      <div class="seg"><button id="schOn">Bật lịch</button><button id="schOff">Tắt lịch</button></div>
+    </div>
+    <div class="card">
+      <div class="head"><h3>Thiết bị</h3></div>
+      <div class="row"><span>DHT11 · GPIO4</span><span class="tag" id="tDht">--</span></div>
+      <div class="row"><span>Relay quạt · GPIO26</span><span class="tag" id="tRelay">--</span></div>
+      <div class="row"><span>PIR · GPIO32</span><span class="tag" id="tPir">--</span></div>
+      <div class="row"><span>Còi · GPIO14</span><span class="tag" id="tBuz">--</span></div>
+      <div class="row"><span>Cảm biến ánh sáng · GPIO34</span><span class="tag" id="tLight">--</span></div>
+      <div class="row"><span>IP ESP32</span><span class="sub" id="ip">--</span></div>
+    </div>
+    <div class="card">
+      <div class="head"><h3>📋 Sự kiện realtime</h3></div>
+      <div class="scroll" id="live" style="max-height:260px"></div>
+    </div>
+  </section>
+
+  <section class="cols">
+    <div class="card">
+      <div class="head"><h3>Nhật ký sự kiện (database)</h3>
+        <select id="evType" style="width:auto"><option value="">Tất cả</option><option>RFID</option><option>BAO_DONG</option><option>AN_NINH</option><option>LENH</option><option>THIET_BI</option><option>HE_THONG</option><option>LOI</option></select>
+      </div>
+      <div class="scroll"><table><thead><tr><th>Thời gian</th><th>Loại</th><th>Nội dung</th></tr></thead><tbody id="evBody"></tbody></table></div>
+    </div>
+    <div class="card">
+      <div class="head"><h3>Lịch sử lệnh</h3><button class="btn" style="width:auto;margin:0;padding:6px 10px" id="reload">Tải lại</button></div>
+      <div class="scroll"><table><thead><tr><th>Thời gian</th><th>Người gửi</th><th>Lệnh</th><th>KQ</th></tr></thead><tbody id="cmdBody"></tbody></table></div>
+    </div>
+  </section>
+  <p class="sub">ESP32 → MQTT (Mosquitto) → Backend Node.js (SQLite, REST /api/v1, WebSocket /ws) → Website & App</p>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+// ===================== Tiện ích =====================
+const $ = (id) => document.getElementById(id);
+const API = '/api/v1';
+let token = localStorage.getItem('sg_token');
+let S = null, health = {}, ws = null, wsOk = false, retry = 0, toastTimer;
+
+function toast(t) { $('toast').textContent = t; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2400); }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function tag(el, text, cls) { el.textContent = text; el.className = 'tag' + (cls ? ' ' + cls : ''); }
+
+async function api(path, opts = {}) {
+  const res = await fetch(API + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+  const j = await res.json().catch(() => ({}));
+  if (res.status === 401) { logout(); throw new Error('Phiên đăng nhập hết hạn'); }
+  if (!res.ok || !j.ok) throw new Error(j.error || 'HTTP ' + res.status);
+  return j;
+}
+
+// ===================== Đăng nhập =====================
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('loginErr').textContent = '';
+  const username = $('lu').value.trim(), password = $('lp').value;
+  if (!username || !password) { $('loginErr').textContent = 'Nhập đủ tên đăng nhập và mật khẩu'; return; }
+  try {
+    const r = await fetch(API + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error);
+    token = j.token; localStorage.setItem('sg_token', token);
+    start();
+  } catch (err) { $('loginErr').textContent = err.message || 'Không kết nối được backend'; }
+};
+function logout() { localStorage.removeItem('sg_token'); token = null; if (ws) ws.close(); $('appView').hidden = true; $('loginView').hidden = false; }
+$('logout').onclick = logout;
+
+// ===================== Realtime WebSocket (tự kết nối lại) =====================
+function connectWs() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+  ws.onopen = () => { wsOk = true; retry = 0; render(); };
+  ws.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.type === 'snapshot') { health = msg.data; S = msg.data.state; }
+    else if (msg.type === 'state') { S = msg.data; health.lastStateAt = Date.now(); }
+    else if (msg.type === 'health') health = { ...health, ...msg.data };
+    else if (msg.type === 'event') addLive(msg.data);
+    render();
+  };
+  ws.onclose = (e) => {
+    wsOk = false; render();
+    if (e.code === 4401) return logout();
+    if (!token) return;
+    const delay = Math.min(2000 * 2 ** retry++, 15000);
+    setTimeout(connectWs, delay);
+  };
+}
+
+function addLive(e) {
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML = `<span class="sub" style="min-width:64px">${new Date(e.ts).toLocaleTimeString('vi-VN')}</span><span style="flex:1"><b style="color:var(--cyan);font-size:11px">${esc(e.type)}</b><br>${esc(e.msg)}</span>`;
+  $('live').prepend(d);
+  while ($('live').children.length > 60) $('live').lastChild.remove();
+  if (['LENH', 'BAO_DONG', 'RFID', 'AN_NINH'].includes(e.type)) loadTables();
+}
+
+// ===================== Vẽ giao diện =====================
+function render() {
+  $('dWs').className = 'dot' + (wsOk ? ' ok' : '');
+  $('dBroker').className = 'dot' + (health.brokerOnline ? ' ok' : '');
+  $('dDevice').className = 'dot' + (health.deviceOnline ? ' ok' : '');
+  const canCmd = wsOk && health.deviceOnline;
+  let b = '';
+  if (!wsOk) b = '⚠ Mất kết nối backend — đang tự kết nối lại. Dữ liệu hiển thị là dữ liệu cuối cùng.';
+  else if (!health.brokerOnline) b = '⚠ Backend mất kết nối MQTT broker.';
+  else if (!health.deviceOnline) b = '⚠ ESP32 offline — không gửi được lệnh.';
+  $('banner').textContent = b; $('banner').style.display = b ? 'block' : 'none';
+  document.querySelectorAll('[data-mode],[data-ring],#fanBtn,#armBtn,#disarmBtn,#schSave,#schOn,#schOff').forEach((el) => (el.disabled = !canCmd));
+  if (!S) return;
+
+  $('temp').textContent = typeof S.temp === 'number' ? S.temp.toFixed(1) : '--';
+  $('hum').textContent = typeof S.hum === 'number' ? Math.round(S.hum) : '--';
+  $('tempSub').textContent = S.sensorError ? 'LỖI CẢM BIẾN' : S.temp >= S.onTemp ? 'Nhiệt độ cao' : 'Bình thường';
+  $('fanV').textContent = S.fan ? 'BẬT' : 'TẮT'; $('fanV').style.color = S.fan ? 'var(--green)' : 'var(--muted)';
+  $('modeV').textContent = 'Chế độ ' + S.mode + ' · bật ≥ ' + S.onTemp + '°C, tắt ≤ ' + S.offTemp + '°C';
+  $('secV').textContent = S.alarm ? 'BÁO ĐỘNG' : S.armed ? 'BẬT' : 'TẮT'; $('secV').style.color = S.alarm ? 'var(--red)' : S.armed ? 'var(--green)' : 'var(--muted)';
+  $('motionV').textContent = S.motion ? 'Có chuyển động' : 'Không chuyển động';
+  $('alarmBox').style.display = S.alarm ? 'block' : 'none';
+
+  document.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('active', x.dataset.mode === S.mode));
+  document.querySelectorAll('[data-ring]').forEach((x) => x.classList.toggle('active', x.dataset.ring === S.ringMode));
+  tag($('fanTag'), S.fan ? 'ĐANG CHẠY' : 'TẮT', S.fan ? 'on' : '');
+  $('fanBtn').textContent = S.fan ? 'Tắt quạt' : 'Bật quạt';
+  if (S.mode !== 'MANUAL') $('fanBtn').disabled = true;
+  $('fanHint').textContent = S.mode === 'AUTO' ? 'Đang AUTO: chọn MANUAL để bật/tắt bằng tay.' : 'MANUAL: điều khiển trực tiếp.';
+  tag($('secTag'), S.alarm ? 'BÁO ĐỘNG' : S.armed ? 'ĐÃ BẬT' : 'CHƯA BẬT', S.alarm ? 'bad' : S.armed ? 'on' : '');
+  $('card').textContent = S.cardMessage || '--';
+  tag($('ringTag'), S.ringOn ? 'ĐANG SÁNG' : 'TẮT', S.ringOn ? 'on' : '');
+  tag($('schTag'), S.scheduleEnabled ? `${S.scheduleStart}–${S.scheduleEnd}` : 'TẮT', S.scheduleEnabled ? 'on' : '');
+  $('schOn').classList.toggle('active', S.scheduleEnabled); $('schOff').classList.toggle('active', !S.scheduleEnabled);
+  if (!$('schStart').matches(':focus') && !$('schStart').dataset.edited) $('schStart').value = S.scheduleStart || '18:00';
+  if (!$('schEnd').matches(':focus') && !$('schEnd').dataset.edited) $('schEnd').value = S.scheduleEnd || '23:00';
+  tag($('tDht'), S.sensorError ? 'LỖI' : 'ONLINE', S.sensorError ? 'bad' : 'on');
+  tag($('tRelay'), S.fan ? 'ON' : 'OFF', S.fan ? 'on' : '');
+  tag($('tPir'), S.motion ? 'CHUYỂN ĐỘNG' : 'BÌNH THƯỜNG', S.motion ? 'on' : '');
+  tag($('tBuz'), S.alarm ? 'ĐANG KÊU' : 'TẮT', S.alarm ? 'bad' : '');
+  tag($('tLight'), S.dark ? 'TRỜI TỐI' : 'ĐỦ SÁNG', S.dark ? 'on' : '');
+  $('ip').textContent = S.ip || '--';
+}
+
+// ===================== Gửi lệnh qua REST =====================
+async function cmd(path, body, label) {
+  try { await api('/devices/esp32/' + path, { method: 'POST', body: JSON.stringify(body) }); toast('Đã gửi: ' + label); }
+  catch (e) { toast('Lỗi: ' + e.message); }
+}
+document.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => cmd('control', { mode: b.dataset.mode }, 'chế độ ' + b.dataset.mode)));
+document.querySelectorAll('[data-ring]').forEach((b) => (b.onclick = () => cmd('control', { ringMode: b.dataset.ring }, 'vòng LED ' + b.dataset.ring)));
+$('fanBtn').onclick = () => cmd('control', { fan: !S.fan }, S.fan ? 'tắt quạt' : 'bật quạt');
+$('armBtn').onclick = () => cmd('security', { armed: true }, 'bật bảo vệ');
+$('disarmBtn').onclick = () => cmd('security', { armed: false }, 'tắt bảo vệ');
+['schStart', 'schEnd'].forEach((id) => ($(id).oninput = () => ($(id).dataset.edited = '1')));
+$('schSave').onclick = async () => {
+  const a = $('schStart').value, b = $('schEnd').value;
+  if (!/^\d\d:\d\d$/.test(a) || !/^\d\d:\d\d$/.test(b) || a === b) return toast('Chọn hai giờ hợp lệ và khác nhau');
+  await cmd('control', { scheduleStart: a, scheduleEnd: b, scheduleEnabled: true }, `lịch ${a}–${b}`);
+  delete $('schStart').dataset.edited; delete $('schEnd').dataset.edited;
+};
+$('schOn').onclick = () => cmd('control', { scheduleEnabled: true }, 'bật lịch');
+$('schOff').onclick = () => cmd('control', { scheduleEnabled: false }, 'tắt lịch');
+
+// ===================== Lịch sử từ database =====================
+async function loadTables() {
+  try {
+    const t = $('evType').value;
+    const [ev, cm] = await Promise.all([api('/devices/esp32/events?limit=100' + (t ? '&type=' + t : '')), api('/devices/esp32/commands?limit=50')]);
+    $('evBody').innerHTML = ev.data.map((e) => `<tr><td>${esc(e.ts)}</td><td><span class="tag ${e.type === 'BAO_DONG' || e.type === 'LOI' ? 'bad' : ''}">${esc(e.type)}</span></td><td>${esc(e.msg)}</td></tr>`).join('') || '<tr><td colspan=3 class="sub">Chưa có</td></tr>';
+    $('cmdBody').innerHTML = cm.data.map((c) => `<tr><td>${esc(c.ts)}</td><td>${esc(c.username)}</td><td><code>${esc(c.payload)}</code></td><td><span class="tag ${c.status === 'sent' ? 'on' : 'bad'}">${esc(c.status)}</span></td></tr>`).join('') || '<tr><td colspan=4 class="sub">Chưa có</td></tr>';
+  } catch (e) { console.warn(e); }
+}
+$('evType').onchange = loadTables;
+$('reload').onclick = () => { loadTables(); loadChart(); };
+
+async function loadChart() {
+  try {
+    const [t, s] = await Promise.all([api('/devices/esp32/telemetry?limit=120'), api('/devices/esp32/stats')]);
+    drawChart(t.data.slice().reverse());
+    const d = s.data;
+    $('statsTxt').textContent = d.n ? `24h: TB ${d.avgTemp}°C · min ${d.minTemp} · max ${d.maxTemp} · ${d.alarms} lần báo động` : '';
+  } catch (e) { console.warn(e); }
+}
+
+function drawChart(rows) {
+  const c = $('chart'), r = c.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  c.width = r.width * dpr; c.height = r.height * dpr;
+  const x = c.getContext('2d'); x.scale(dpr, dpr);
+  const w = r.width, h = r.height, p = { l: 32, r: 10, t: 10, b: 22 }, cw = w - p.l - p.r, ch = h - p.t - p.b;
+  x.clearRect(0, 0, w, h); x.font = '10px system-ui'; x.fillStyle = '#72819c'; x.strokeStyle = '#28354d';
+  for (let i = 0; i <= 4; i++) { const y = p.t + (ch * i) / 4; x.beginPath(); x.moveTo(p.l, y); x.lineTo(w - p.r, y); x.stroke(); x.fillText(100 - i * 25, 4, y + 3); }
+  if (rows.length < 2) { x.fillText('Chưa đủ dữ liệu — chờ vài phút', p.l + 10, p.t + 20); return; }
+  [rows[0], rows[Math.floor(rows.length / 2)], rows[rows.length - 1]].forEach((rw, i) => x.fillText(rw.ts.slice(11, 16), p.l + (cw * i) / 2 - 12, h - 5));
+  const line = (key, color) => {
+    x.beginPath(); let started = false;
+    rows.forEach((rw, i) => { if (rw[key] == null) return; const xx = p.l + (cw * i) / (rows.length - 1), yy = p.t + ch * (1 - rw[key] / 100); started ? x.lineTo(xx, yy) : x.moveTo(xx, yy); started = true; });
+    x.strokeStyle = color; x.lineWidth = 2.2; x.stroke();
+  };
+  line('temp', '#ffb454'); line('hum', '#53d9e8');
+}
+addEventListener('resize', loadChart);
+
+// ===================== Khởi động =====================
+async function start() {
+  try {
+    const me = await api('/auth/me');
+    $('who').textContent = '👤 ' + me.user.username + ' (' + me.user.role + ')';
+  } catch (e) { $('appView').hidden = true; $('loginView').hidden = false; $('loginErr').textContent = e.message; return; }
+  $('loginView').hidden = true; $('appView').hidden = false;
+  connectWs(); loadTables(); loadChart();
+  setInterval(loadChart, 30000);
+}
+if (token) start(); else $('loginView').hidden = false;
+</script>
+</body>
+</html>

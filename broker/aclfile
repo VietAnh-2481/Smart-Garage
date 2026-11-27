@@ -1,0 +1,28 @@
+# =====================================================================
+# Phân quyền topic (ACL) — mỗi tài khoản chỉ được làm đúng việc của mình
+#   read      = chỉ được subscribe
+#   write     = chỉ được publish
+#   readwrite = cả hai
+# =====================================================================
+
+# ESP32: gửi trạng thái/sự kiện, chỉ NHẬN lệnh
+user esp32
+topic write garage/esp32/state
+topic write garage/esp32/status
+topic write garage/esp32/event
+topic read  garage/esp32/cmd/#
+
+# App di động: đọc mọi dữ liệu của thiết bị, chỉ được GỬI vào nhánh lệnh
+user app
+topic read  garage/esp32/#
+topic write garage/esp32/cmd/#
+
+# Backend Node.js: đọc toàn bộ dữ liệu thiết bị, gửi lệnh thay người dùng
+user backend
+topic read  garage/esp32/#
+topic write garage/esp32/cmd/#
+
+# Tài khoản quản trị dùng để kiểm thử / giám sát bằng MQTTX hoặc mosquitto_sub
+user admin
+topic readwrite garage/#
+topic read $SYS/#

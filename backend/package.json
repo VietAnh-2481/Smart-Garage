@@ -1,0 +1,25 @@
+{
+  "name": "smartgarage-backend",
+  "version": "1.0.0",
+  "description": "Backend ESP32 Smart Garage: MQTT -> SQLite -> REST/WebSocket",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node --no-warnings src/server.js",
+    "test": "node --no-warnings --test tests/api.test.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mqtt": "^5.16.1",
+    "ws": "^8.23.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}
