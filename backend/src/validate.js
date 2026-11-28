@@ -7,13 +7,14 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 // Lệnh điều khiển: trả về { ok, value, error }
 function validateControl(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, error: 'Body phải là JSON object' };
-  const allowed = ['mode', 'fan', 'ringMode', 'scheduleStart', 'scheduleEnd', 'scheduleEnabled'];
+  const allowed = ['mode', 'fan', 'ringMode', 'scheduleStart', 'scheduleEnd', 'scheduleEnabled', 'door'];
   const keys = Object.keys(body);
   if (!keys.length) return { ok: false, error: 'Lệnh rỗng' };
   const unknown = keys.filter((k) => !allowed.includes(k));
   if (unknown.length) return { ok: false, error: 'Trường không hợp lệ: ' + unknown.join(', ') };
 
   if ('mode' in body && !['AUTO', 'MANUAL'].includes(body.mode)) return { ok: false, error: 'mode phải là AUTO hoặc MANUAL' };
+  if ('door' in body && !['OPEN', 'CLOSE'].includes(body.door)) return { ok: false, error: 'door phải là OPEN hoặc CLOSE' };
   if ('fan' in body && typeof body.fan !== 'boolean') return { ok: false, error: 'fan phải là true/false' };
   if ('ringMode' in body && !['AUTO', 'ON', 'OFF'].includes(body.ringMode)) return { ok: false, error: 'ringMode phải là AUTO, ON hoặc OFF' };
   if ('scheduleEnabled' in body && typeof body.scheduleEnabled !== 'boolean') return { ok: false, error: 'scheduleEnabled phải là true/false' };

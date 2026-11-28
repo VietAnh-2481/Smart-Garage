@@ -69,6 +69,11 @@ export function parseDeviceState(text) {
     scheduleStart: TIME_RE.test(raw.scheduleStart) ? raw.scheduleStart : '18:00',
     scheduleEnd: TIME_RE.test(raw.scheduleEnd) ? raw.scheduleEnd : '23:00',
     cardMessage: str(raw.cardMessage, 'Chưa quét thẻ'),
+    invalidCardCount: num(raw.invalidCardCount) ?? 0, // số lần quét thẻ lạ (2 = báo động)
+    // Cửa gara (servo): OPEN / CLOSED / OPENING / CLOSING. Firmware cũ không có -> null
+    door: oneOf(raw.door, ['OPEN', 'CLOSED', 'OPENING', 'CLOSING'], null),
+    doorAngle: num(raw.doorAngle),
+    doorAutoCloseSec: num(raw.doorAutoCloseSec),
     ip: str(raw.ip),
   };
 }

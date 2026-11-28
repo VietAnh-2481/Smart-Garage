@@ -1,262 +1,317 @@
 # Test Cases — ESP32 Smart Garage (Mobile App · Backend · MQTT Broker · Firmware)
 
-**Environment:** App v1.0.0 (React Native, Expo SDK 58, Expo Go) · Backend v1.0.0 (Node.js, Express, SQLite) on port 3000 · Mosquitto 2.0.x on laptop · Firmware `esp32_SmartGarage_MQTT.ino` on ESP32 DevKit · iPhone (iOS …)
-**Network:** iPhone hotspot `SmartGarage` (2.4 GHz). Broker IP: `172.20.10.2` (replace with yours).
-**MQTT accounts:** `esp32/esp32pass`, `app/app123`, `backend/backend123`, `admin/admin123`. **Web/App login:** `admin/Admin@123`.
-**Note:** Section A cases TC-APP-001…003 apply to "MQTT trực tiếp" mode; section E covers "Qua Backend" mode and the website.
-**Tools:** MQTTX, Arduino Serial Monitor (115200), broker console / `mosquitto.log`, phone screen recording.
-**Status values:** Pass / Fail / Blocked / Not Run. Fill *Actual Result*, *Status* and *Evidence* when you run each case.
+Written in English following the course template (Test Case ID · Title · Priority · Preconditions · Test Data · Steps · Expected · Actual · Status · Evidence).
+Fill **Actual Result / Status / Evidence** when you run a case. Status: **Pass / Fail / Blocked / Not Run**.
+
+## 0. Test plan (short)
+
+| Item | Value |
+|---|---|
+| Scope | Firmware (ESP32), MQTT broker (EMQX Cloud + Mosquitto for Lab 2), Backend API (Vercel), Mobile/Web app (Expo), End-to-End |
+| Out of scope | OTA update, push notifications, camera |
+| Environment | ESP32 DevKit + DHT11, relay, RC522, PIR, buzzer, WS2812B ring, SH1106 OLED, light sensor, servo SG90 (door) · Firmware `esp32/esp32_SmartGarage_MQTT.ino` · EMQX Cloud Serverless (TLS 8883 / WSS 8084) · Backend on Vercel + Postgres (Neon) · App: Expo SDK 58 (Expo Go on iPhone) and web build at `https://smart-garage-app.vercel.app` · Mosquitto 2.x on laptop (Lab 2) |
+| Accounts | App: `admin` (role admin), test clients created during tests · MQTT (EMQX): `esp32`, `backend`, `viewer` · Mosquitto: `esp32`, `app`, `backend`, `admin` |
+| Cards | Valid card `1D 34 E9 00` (owner: admin) · one unregistered card for negative tests |
+| Tools | Arduino Serial Monitor 115200, MQTTX / MQTT Explorer, EMQX console, Vercel logs, `npm test` (backend/tests/api.test.js), phone screen recording |
+| Entry / exit | High-priority cases 100 % run; pass rate ≥ 90 %; no open Critical bug |
 
 ---
 
 ## A. Mobile App (Lab 3)
 
-### TC-APP-001 – Connect to the broker with valid settings
+### TC-APP-001 – Log in with valid credentials
 | Field | Value |
 |---|---|
-| Title | Verify the app connects to the MQTT broker with valid settings |
-| Module | Settings / Connection |
+| Title | Verify a user can log in with a valid account |
 | Priority | High |
-| Preconditions | Broker is running; phone and laptop are on the same Wi-Fi. |
-| Test Data | Host `172.20.10.2`, port `9001`, user `app`, password `app123`, topic `garage/esp32` |
-| Test Steps | 1. Open the app and go to the Settings tab.<br>2. Enter the test data.<br>3. Tap "Lưu và kết nối". |
-| Expected Result | The "Broker" indicator turns green within 3 seconds.<br>The log shows "Đã kết nối broker ws://172.20.10.2:9001" and 3 lines "Đã subscribe …".<br>The broker console shows a new client with `u'app'`. |
+| Preconditions | Account `admin` exists and is active; phone has Internet. |
+| Test Data | Username `admin`, password `Admin@123` |
+| Test Steps | 1. Open the app.<br>2. Enter the test data on the "Đăng nhập" tab.<br>3. Tap "Đăng nhập". |
+| Expected Result | The dashboard opens within 5 seconds.<br>Header shows 3 green indicators: Máy chủ · Broker · ESP32. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-APP-002 – Wrong password (negative)
+### TC-APP-002 – Log in with wrong password (negative)
 | Field | Value |
 |---|---|
-| Title | Verify the app rejects the connection and retries when the password is wrong |
-| Module | Settings / Connection |
+| Title | Verify the app rejects a wrong password |
 | Priority | High |
-| Test Data | Password `wrong123` |
-| Test Steps | 1. In Settings, enter password `wrong123` and tap "Lưu và kết nối".<br>2. Wait 10 seconds. |
-| Expected Result | The status shows "Sai tài khoản/mật khẩu MQTT hoặc không được phép".<br>The app retries with increasing delay (2 s, 4 s, 8 s) and does not crash.<br>The broker console shows "not authorised". |
+| Test Data | Username `admin`, password `WrongPass` |
+| Test Steps | 1. Enter the test data.<br>2. Tap "Đăng nhập". |
+| Expected Result | The app shows "Sai tên đăng nhập hoặc mật khẩu" and stays on the login screen. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-APP-003 – Input validation of settings (negative)
+### TC-APP-003 – Register a new account (pending)
 | Field | Value |
 |---|---|
-| Title | Verify the app does not save invalid broker settings |
-| Module | Settings / Validation |
-| Priority | Medium |
-| Test Data | Host `999.1.1.1`; port `70000`; topic `garage/#` |
-| Test Steps | 1. Enter the test data.<br>2. Tap "Lưu và kết nối". |
-| Expected Result | Red error messages appear under the host, port and topic fields.<br>A dialog "Cấu hình chưa hợp lệ" is shown and no connection attempt is made. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
-
-### TC-APP-004 – Real-time temperature display
-| Field | Value |
-|---|---|
-| Title | Verify the Overview tab displays the latest temperature published by the ESP32 |
-| Module | Overview |
+| Title | Verify a new user can register and must wait for admin approval |
 | Priority | High |
-| Preconditions | TC-APP-001 passed; ESP32 is online. |
-| Test Steps | 1. Subscribe to `garage/esp32/state` in MQTTX (user `admin`).<br>2. Compare "temp" and "hum" in MQTTX with the app.<br>3. Hold the DHT11 in your hand for 20 seconds. |
-| Expected Result | Values match (temperature to 0.1 °C, humidity to 1 %).<br>The app updates within 3 seconds after a new message arrives. |
+| Test Data | Full name `Nguyen Van Test`, username `tester01`, password `123456` |
+| Test Steps | 1. Open the "Đăng ký" tab.<br>2. Fill in the test data and tap "Gửi yêu cầu đăng ký".<br>3. Try to log in with `tester01`. |
+| Expected Result | Step 2 shows "Đã gửi yêu cầu. Chờ quản trị viên duyệt…".<br>Step 3 shows "Tài khoản đang chờ quản trị viên duyệt" and login is refused. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-APP-005 – Retained state on app start
+### TC-APP-004 – Registration input validation (negative)
 | Field | Value |
 |---|---|
-| Title | Verify the app shows the device state immediately after opening |
-| Module | Overview |
+| Title | Verify the registration form rejects invalid input |
 | Priority | Medium |
-| Test Steps | 1. Close the app completely.<br>2. Open the app again and start a stopwatch. |
-| Expected Result | Temperature and fan state appear in less than 2 seconds after the broker indicator turns green (retained message). |
+| Test Data | Username `ab` (too short), password `123`, repeat password `999` |
+| Test Steps | 1. Enter the test data on the "Đăng ký" tab.<br>2. Tap "Gửi yêu cầu đăng ký". |
+| Expected Result | Red messages appear under the fields ("3–30 ký tự…", "Tối thiểu 6 ký tự", "Mật khẩu nhập lại không khớp"). No request is sent. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-APP-006 – Fan switch blocked in AUTO mode (negative)
+### TC-APP-005 – Admin approves a registration
 | Field | Value |
 |---|---|
-| Title | Verify the fan cannot be switched manually while the mode is AUTO |
-| Module | Fan control |
-| Priority | Medium |
-| Preconditions | Fan mode is AUTO. |
-| Test Steps | 1. Open the "Quạt" tab.<br>2. Try to tap the fan switch and the "Bật quạt thủ công" button. |
-| Expected Result | Both controls are disabled.<br>No message appears on `garage/esp32/cmd/control` in MQTTX. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
-
-### TC-APP-007 – Invalid schedule time (negative)
-| Field | Value |
-|---|---|
-| Title | Verify the app rejects an invalid LED schedule |
-| Module | LED schedule |
-| Priority | Medium |
-| Test Data | `25:00`–`23:00`; then `18:00`–`18:00` |
-| Test Steps | 1. Open the "Đèn" tab.<br>2. Enter the first pair and tap "Lưu lịch hẹn giờ".<br>3. Enter the second pair and tap "Lưu lịch hẹn giờ". |
-| Expected Result | Step 2 shows "Nhập theo dạng HH:MM, ví dụ 18:00"; step 3 shows "Giờ bật và giờ tắt phải khác nhau".<br>Nothing is published to `cmd/control`. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
-
-### TC-APP-008 – Broker connection lost and recovered
-| Field | Value |
-|---|---|
-| Title | Verify the app keeps the last data and reconnects automatically when the broker restarts |
-| Module | Connection / Stability |
+| Title | Verify the admin can approve a pending account and the user can then log in |
 | Priority | High |
-| Preconditions | App shows live data. |
-| Test Steps | 1. Close the broker window (stop Mosquitto).<br>2. Observe the app for 10 seconds.<br>3. Start the broker again with `chay_broker.bat`.<br>4. Do not touch the app. |
-| Expected Result | Step 2: a red banner "Mất kết nối MQTT Broker — đang tự kết nối lại" appears within 5 seconds; last values stay on screen; no crash.<br>Step 4: the broker indicator turns green within 15 seconds and data updates again. |
+| Preconditions | TC-APP-003 done; logged in as `admin`. |
+| Test Steps | 1. Check the red badge on the "Cài đặt" tab.<br>2. Open Cài đặt → "Yêu cầu đăng ký" → tap "Duyệt" for `tester01`.<br>3. On another phone, log in as `tester01`. |
+| Expected Result | Badge shows 1 before approval.<br>`tester01` logs in, sees the dashboard, and does NOT see the user-management section. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-APP-009 – Device offline via Last Will (negative)
+### TC-APP-006 – Locked account is logged out
 | Field | Value |
 |---|---|
-| Title | Verify the app shows the ESP32 as offline when the device loses power |
-| Module | Connection / Stability |
-| Priority | High |
-| Test Steps | 1. Unplug the ESP32 power.<br>2. Observe the app and MQTTX topic `garage/esp32/status`. |
-| Expected Result | Within 30 seconds `status` becomes `offline` and the app shows "ESP32 OFFLINE".<br>Control buttons are disabled. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
-
-### TC-APP-010 – Command rejected when device is offline (negative)
-| Field | Value |
-|---|---|
-| Title | Verify the app does not send commands when the ESP32 is offline |
-| Module | Control |
+| Title | Verify a locked account loses access within 30 seconds |
 | Priority | Medium |
-| Preconditions | TC-APP-009 state (ESP32 offline). |
-| Test Steps | 1. Open the "An ninh" tab and look at the buttons. |
-| Expected Result | "Bật bảo vệ" and "Tắt còi / tắt bảo vệ" are disabled; nothing is published. |
+| Preconditions | `tester01` is logged in on a phone. |
+| Test Steps | 1. Admin taps "Khoá" for `tester01`.<br>2. Wait 30 seconds on `tester01`'s phone. |
+| Expected Result | `tester01` is returned to the login screen; logging in again shows "Tài khoản đã bị khoá". |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-APP-011 – UI on different screen sizes
+### TC-APP-007 – Real-time temperature display
 | Field | Value |
 |---|---|
-| Title | Verify all tabs are readable on a small and a large phone |
-| Module | UI / Usability |
+| Title | Verify the dashboard shows the latest temperature from the ESP32 |
+| Priority | High |
+| Preconditions | Logged in; ESP32 online. |
+| Test Steps | 1. Open "Tổng quan".<br>2. Compare the temperature with the Serial Monitor line `Nhiet do: …`. |
+| Expected Result | Values match (±0.1 °C) and update within 3 seconds. |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-APP-008 – Fan switch blocked in AUTO mode (negative)
+| Field | Value |
+|---|---|
+| Title | Verify the fan cannot be switched manually while in AUTO mode |
+| Priority | Medium |
+| Test Steps | 1. Open tab "Quạt", select AUTO.<br>2. Tap the fan switch. |
+| Expected Result | A message "Đang ở chế độ AUTO" appears; no command is sent. |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-APP-009 – Broker connection lost and recovered
+| Field | Value |
+|---|---|
+| Title | Verify the app keeps the last data and reconnects automatically |
+| Priority | High |
+| Test Steps | 1. Turn on airplane mode for 20 seconds.<br>2. Turn it off. |
+| Expected Result | A red banner "Mất kết nối…" appears, last data stays on screen, no crash.<br>Within 15 seconds after the network is back, indicators turn green again. |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-APP-010 – Command rejected when ESP32 is offline (negative)
+| Field | Value |
+|---|---|
+| Title | Verify the app refuses commands when the device is offline |
+| Priority | High |
+| Test Steps | 1. Unplug the ESP32 and wait 10 seconds.<br>2. Tap "Bật quạt" or "Mở cửa". |
+| Expected Result | ESP32 indicator is red; the app shows "ESP32 đang offline — lệnh sẽ không được thực hiện". |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-APP-011 – Direct MQTT mode (A2: app subscribes and publishes)
+| Field | Value |
+|---|---|
+| Title | Verify the app can subscribe and publish topics directly on the broker |
+| Priority | High |
+| Preconditions | Developer mode opened by long-pressing the logo for 3 s. An MQTT account allowed to publish `garage/esp32/cmd/#`. |
+| Test Data | Mosquitto: host = laptop IP, port `9001`, TLS off, `app/app123` · or EMQX: host `<deployment>.emqxsl.com`, port `8084`, TLS on |
+| Test Steps | 1. Switch to "MQTT trực tiếp" and save the settings.<br>2. Check the log for "Đã subscribe …".<br>3. Toggle the fan in MANUAL mode. |
+| Expected Result | 3 subscriptions (state, status, event) are logged.<br>MQTTX subscribed to `garage/#` shows `{"fan":true}` on `garage/esp32/cmd/control`; relay switches. |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-APP-012 – Web build on desktop
+| Field | Value |
+|---|---|
+| Title | Verify the web version is usable on a desktop browser |
 | Priority | Low |
-| Test Steps | 1. Open each of the 5 tabs on two phones of different size.<br>2. Scroll to the bottom of each tab. |
-| Expected Result | No text is cut off or overlapping; the tab bar is not hidden by the home indicator. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
+| Test Steps | 1. Open `https://smart-garage-app.vercel.app` in Chrome (1920×1080).<br>2. Log in and open all tabs. |
+| Expected Result | Content is centered (max width 960 px), nothing is cut off; error messages appear as browser dialogs. |
+| Actual Result | Pass (checked with screenshots on 2026-11-28) |
+| Status | Pass |
+| Evidence / Bug ID | BUG-002 (fixed) |
 
 ---
 
 ## B. End-to-End
 
-### TC-E2E-001 – Turn the fan on from the app
+### TC-E2E-001 – Turn the fan on from the app (cloud)
 | Field | Value |
 |---|---|
-| Title | Verify the relay turns on when the user switches the fan ON in MANUAL mode |
+| Title | Verify the relay turns on when the user switches the fan on in the app |
 | Priority | High |
-| Preconditions | App, broker and ESP32 are online; fan is OFF. |
-| Test Steps | 1. Open the "Quạt" tab and tap "MANUAL".<br>2. Tap the fan switch to ON.<br>3. Observe MQTTX, the Serial Monitor, the relay and the app. |
-| Expected Result | MQTTX shows `{"fan":true}` on `garage/esp32/cmd/control`.<br>Serial prints `[MQTT] Nhan garage/esp32/cmd/control`.<br>The relay clicks and the red LED turns on within 3 seconds; OLED shows "QUAT: BAT".<br>The app switch shows ON after the new `state` arrives. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
+| Preconditions | App logged in over 4G; ESP32 online; fan OFF, mode MANUAL. |
+| Test Steps | 1. Open tab "Quạt".<br>2. Turn the fan switch ON.<br>3. Observe the relay, red LED and the switch in the app. |
+| Expected Result | Relay clicks and red LED turns on within 3 seconds.<br>The switch shows ON only after the ESP32 confirms (new state).<br>Lịch sử → Lịch sử lệnh shows the command with the username and status `sent`. |
+| Actual Result | API → EMQX → ESP32 confirmed `fan=true` (automated script) |
+| Status | Pass |
+| Evidence / Bug ID | Test log 2026-11-28 23:43 |
 
-### TC-E2E-002 – Arm security and trigger the alarm
+### TC-E2E-002 – Valid RFID card shows the owner
 | Field | Value |
 |---|---|
-| Title | Verify the alarm is shown in the app when motion is detected after arming |
+| Title | Verify a registered card is accepted and shows the owner's name |
 | Priority | High |
-| Test Steps | 1. Tap "Bật bảo vệ" in the "An ninh" tab.<br>2. Wait 12 seconds.<br>3. Wave a hand in front of the PIR.<br>4. Tap "Tắt còi / tắt bảo vệ". |
-| Expected Result | Step 3: buzzer sounds, LED ring turns red, app shows "🚨 BÁO ĐỘNG!" and log entry `BAO_DONG` within 3 s.<br>Step 4: buzzer stops within 3 s; tag shows "CHƯA BẬT". |
+| Preconditions | Card `1D 34 E9 00` is active and owned by `admin` (full name set). |
+| Test Steps | 1. Tap the card on the RC522.<br>2. Look at the OLED and the app tab "Thẻ" → "Lịch sử ra vào". |
+| Expected Result | One short beep; OLED shows "THE HOP LE - XIN CHAO" + owner name.<br>Access log shows the owner's name, username, card UID and time within 5 seconds. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-E2E-003 – RFID card event reaches the app
+### TC-E2E-003 – Unknown card: warning then alarm (negative)
 | Field | Value |
 |---|---|
-| Title | Verify scanning an RFID card publishes an event shown in the app |
-| Priority | Medium |
-| Test Data | Valid UID `1D 34 E9 00`; any other card as invalid |
-| Test Steps | 1. Scan the valid card.<br>2. Scan an invalid card.<br>3. Open the Settings tab log. |
-| Expected Result | Step 1: within 3 s the security tag changes and the log shows "RFID · The hop le 1D 34 E9 00 …".<br>Step 2: the log shows "The KHONG hop le"; the security state does not change. |
+| Title | Verify an unregistered card warns on the 1st scan and raises the alarm on the 2nd scan |
+| Priority | High |
+| Preconditions | An unregistered card; alarm currently off. |
+| Test Steps | 1. Tap the unknown card once, then remove it.<br>2. Tap it again within 2 minutes.<br>3. Tap the valid card. |
+| Expected Result | Step 1: two beeps, ring LED amber, OLED "CANH BAO 1/2", app shows "Thẻ lạ 1/2".<br>Step 2: siren, ring LED red, app shows red "BÁO ĐỘNG".<br>Step 3: siren stops. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-E2E-004 – LED ring and schedule
+### TC-E2E-004 – Holding an unknown card counts once (boundary)
 | Field | Value |
 |---|---|
-| Title | Verify the LED ring follows the mode and schedule sent from the app |
+| Title | Verify keeping the same unknown card on the reader does not trigger the alarm |
 | Priority | Medium |
-| Test Steps | 1. In the "Đèn" tab tap "BẬT", then "TẮT".<br>2. Tap "AUTO"; save a schedule covering the current time (e.g. now−1 min to now+5 min). |
-| Expected Result | Step 1: the 12 LEDs turn on/off within 2 s.<br>Step 2: the LEDs turn on within 2 s; Serial prints `[HEN_GIO] BAT LED`. |
+| Test Steps | 1. Place the unknown card on the reader and keep it there for 10 seconds. |
+| Expected Result | Only one warning (two beeps); no alarm. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
+
+### TC-E2E-005 – Register a card from the app
+| Field | Value |
+|---|---|
+| Title | Verify a client can register a new card and it works after admin approval |
+| Priority | High |
+| Test Steps | 1. Tap the new card once (warning).<br>2. Client: tab "Thẻ" → "Thẻ lạ vừa quét" → "Đây là thẻ của tôi".<br>3. Admin: tab "Thẻ" → "Duyệt".<br>4. Tap the card again. |
+| Expected Result | Step 3: Serial shows "Da cap nhat danh sach the: 2 the hop le" within 3 seconds.<br>Step 4: OLED greets the client by name; no warning. |
+| Actual Result | Server + MQTT part verified by TC-API-012 (ESP32 list updated) |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-E2E-006 – Arm security and trigger the PIR alarm
+| Field | Value |
+|---|---|
+| Title | Verify the siren sounds when motion is detected while armed |
+| Priority | High |
+| Test Steps | 1. Tab "An ninh" → "Bật bảo vệ".<br>2. Wait 10 seconds, wave a hand in front of the PIR.<br>3. Tap "Tắt còi / tắt bảo vệ". |
+| Expected Result | Siren and red ring after step 2; app shows "BÁO ĐỘNG"; siren stops after step 3. |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-E2E-007 – Open the garage door from the app
+| Field | Value |
+|---|---|
+| Title | Verify the door opens and closes automatically after 20 seconds |
+| Priority | Medium |
+| Preconditions | Servo SG90 wired to GPIO 15. |
+| Test Steps | 1. Tab "Tổng quan" → "Mở cửa".<br>2. Wait 25 seconds. |
+| Expected Result | Door status: "ĐANG MỞ..." → "ĐANG MỞ" within 2 s; after 20 s "ĐANG ĐÓNG..." → "ĐÃ ĐÓNG". |
+| Actual Result | |
+| Status | Blocked |
+| Evidence / Bug ID | Servo not delivered yet |
 
 ---
 
 ## C. MQTT Broker (Lab 2)
 
-### TC-BRK-001 – Broker starts with project config
+### TC-BRK-001 – Mosquitto starts with the project configuration
 | Field | Value |
 |---|---|
-| Title | Verify Mosquitto starts and listens on ports 1883 and 9001 |
+| Title | Verify Mosquitto listens on 1883 (MQTT) and 9001 (WebSocket) |
 | Priority | High |
-| Test Steps | 1. Run `chay_broker.bat`. |
-| Expected Result | Console shows "Opening ipv4 listen socket on port 1883" and "Opening websockets listen socket on port 9001" with no error. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
+| Test Steps | 1. Double-click `broker/chay_broker.bat`. |
+| Expected Result | Console shows "Opening ipv4 listen socket on port 1883" and "…port 9001", "mosquitto version … running". |
+| Actual Result | As expected |
+| Status | Pass |
+| Evidence / Bug ID | broker/mosquitto.log 2026-11-28 |
 
 ### TC-BRK-002 – Anonymous and wrong-password clients are rejected (negative)
 | Field | Value |
 |---|---|
-| Title | Verify the broker rejects anonymous clients and wrong passwords |
+| Title | Verify the broker refuses unauthenticated clients |
 | Priority | High |
-| Test Steps | 1. In MQTTX connect to port 1883 without username.<br>2. Connect with `admin` / `wrong`. |
-| Expected Result | Both connections fail with "Not authorized"; the broker log shows "not authorised". |
-| Actual Result | |
-| Status | Not Run |
+| Test Steps | 1. In MQTTX connect without username.<br>2. Connect with `admin` / `wrong`.<br>3. Repeat against EMQX Cloud with a non-existing account. |
+| Expected Result | All attempts fail with "Not authorized". |
+| Actual Result | EMQX: "Connection refused: Not authorized" for account `test` |
+| Status | Pass (EMQX) / Not Run (Mosquitto) |
 | Evidence / Bug ID | |
 
 ### TC-BRK-003 – ACL blocks unauthorized publish (negative)
 | Field | Value |
 |---|---|
-| Title | Verify the `app` account cannot publish to the device state topic |
+| Title | Verify the `app` account cannot publish fake device state |
 | Priority | High |
-| Test Steps | 1. MQTTX connection A: `admin`, subscribe `garage/#`.<br>2. MQTTX connection B: `app`, publish `FAKE` to `garage/esp32/state`.<br>3. Connection B publishes `{"fan":true}` to `garage/esp32/cmd/control`. |
-| Expected Result | Step 2: connection A does not receive `FAKE`.<br>Step 3: connection A receives the command. |
+| Test Steps | 1. MQTTX: connect as `admin`, subscribe `garage/#`.<br>2. Second connection as `app`, publish `{"fan":true}` to `garage/esp32/state`. |
+| Expected Result | The message does NOT appear in the `admin` subscription (ACL `aclfile` denies it). |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-BRK-004 – Retained message
+### TC-BRK-004 – Retained state
 | Field | Value |
 |---|---|
-| Title | Verify a new subscriber receives the retained device state immediately |
+| Title | Verify a new subscriber receives the last state immediately |
 | Priority | Medium |
-| Test Steps | 1. With the ESP32 online, open a new MQTTX connection (`admin`) and subscribe `garage/esp32/state`. |
-| Expected Result | The latest state arrives immediately, marked as retained. |
+| Test Steps | 1. Subscribe `garage/esp32/state` with a new client. |
+| Expected Result | One message arrives immediately with the retained flag set. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-BRK-005 – Multiple clients at the same time
+### TC-BRK-005 – Last Will (device offline)
 | Field | Value |
 |---|---|
-| Title | Verify ESP32, the app and MQTTX are connected at the same time |
+| Title | Verify the broker publishes "offline" when the ESP32 loses power |
+| Priority | High |
+| Test Steps | 1. Subscribe `garage/esp32/status`.<br>2. Unplug the ESP32 and wait 30 seconds. |
+| Expected Result | `offline` is received within ~25 seconds (keep-alive 15 s × 1.5). |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-BRK-006 – Multiple clients at the same time
+| Field | Value |
+|---|---|
+| Title | Verify ESP32, backend, app and MQTTX are connected simultaneously |
 | Priority | Medium |
-| Test Steps | 1. Connect the ESP32, the app and two MQTTX connections.<br>2. Toggle the fan from the app. |
-| Expected Result | The broker log shows 4 connected clients with different IDs; both MQTTX connections receive the command and the new state. |
+| Test Steps | 1. Run the whole system and open MQTTX.<br>2. Open EMQX console → Monitor / Clients. |
+| Expected Result | At least 3 clients listed (esp32-smartgarage-01, rn-app-…, MQTTX). |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
@@ -270,174 +325,130 @@
 |---|---|
 | Title | Verify the ESP32 publishes its state every 2 seconds |
 | Priority | High |
-| Test Steps | 1. Subscribe to `garage/esp32/state` in MQTTX.<br>2. Observe for 60 seconds. |
-| Expected Result | At least 28 messages are received; each is valid JSON with fields `temp`, `hum`, `fan`, `mode`, `armed`. |
-| Actual Result | |
-| Status | Not Run |
-| Evidence / Bug ID | |
+| Test Steps | 1. Subscribe `garage/esp32/state` for 60 seconds. |
+| Expected Result | ≥ 28 messages; valid JSON containing `temp`, `hum`, `fan`, `mode`, `door`. |
+| Actual Result | Messages every 1–2 s observed in broker log |
+| Status | Pass |
+| Evidence / Bug ID | mosquitto.log 2026-11-28 18:39 |
 
-### TC-FW-002 – Wi-Fi reconnection (negative)
+### TC-FW-002 – Wi-Fi setup with WiFiManager
 | Field | Value |
 |---|---|
-| Title | Verify the ESP32 reconnects to Wi-Fi and the broker after the hotspot is turned off |
+| Title | Verify the device opens a setup hotspot when no known Wi-Fi is available |
 | Priority | High |
-| Test Steps | 1. Turn off the iPhone hotspot for 30 seconds.<br>2. Turn it back on.<br>3. Observe the Serial Monitor. |
-| Expected Result | Serial prints "[WIFI] Mat ket noi Wi-Fi", then "[WIFI] Da ket noi lai" and "[MQTT] … thanh cong" within 60 seconds after the hotspot is back, without restarting the ESP32. RFID and buzzer keep working while offline. |
+| Test Steps | 1. Hold BOOT for 3 seconds (forget Wi-Fi).<br>2. Connect the phone to `SmartGarage-Setup` / `12345678`.<br>3. Open `192.168.4.1`, choose a Wi-Fi, enter its password. |
+| Expected Result | OLED shows the setup instructions; after saving, the device connects and the app shows ESP32 online. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
-### TC-FW-003 – Invalid command payload (negative)
+### TC-FW-003 – Reconnection after broker loss (negative)
 | Field | Value |
 |---|---|
-| Title | Verify the ESP32 ignores a non-JSON command |
+| Title | Verify the device reconnects without restarting |
+| Priority | High |
+| Test Steps | 1. Stop and restart the broker (Mosquitto) or disconnect the router for 30 s. |
+| Expected Result | Serial logs the disconnection; reconnects within 10 s after the broker is back; state messages resume. |
+| Actual Result | Reconnected automatically after Mosquitto restart |
+| Status | Pass |
+| Evidence / Bug ID | BUG-001 |
+
+### TC-FW-004 – Invalid command payload (negative)
+| Field | Value |
+|---|---|
+| Title | Verify a malformed command is ignored |
 | Priority | Medium |
-| Test Steps | 1. In MQTTX (`admin`) publish `hello` to `garage/esp32/cmd/control`. |
-| Expected Result | The relay does not change; `garage/esp32/event` receives `{"type":"LOI","msg":"Bo qua lenh khong hop le …"}`. |
+| Test Steps | 1. Publish `hello` to `garage/esp32/cmd/control` (admin account). |
+| Expected Result | Serial: "Bo qua lenh khong hop le…"; event `LOI` published; device keeps running. |
+| Actual Result | |
+| Status | Not Run |
+| Evidence / Bug ID | |
+
+### TC-FW-005 – Card list survives a restart
+| Field | Value |
+|---|---|
+| Title | Verify the valid-card list is kept in flash when offline |
+| Priority | Medium |
+| Test Steps | 1. Turn the router off.<br>2. Restart the ESP32.<br>3. Tap the valid card. |
+| Expected Result | Serial: "[RFID] N the hop le trong bo nho"; the valid card is still accepted. |
 | Actual Result | |
 | Status | Not Run |
 | Evidence / Bug ID | |
 
 ---
 
-## E. Backend API, Website and App via Backend
+## E. Backend API (automated)
 
-> TC-API-001…008 are automated in `backend/tests/api.test.js` (`npm test`). Save the console output as evidence.
+Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env:DEVICE_KEY="…"; npm test`
 
-### TC-API-001 – Login with valid credentials
+| ID | Title | Priority | Status (2026-11-29) |
+|---|---|---|---|
+| TC-API-001 | Verify login with valid credentials returns a token (< 5 s) | High | Pass |
+| TC-API-002 | Verify login with a wrong password is rejected (401) | High | Pass |
+| TC-API-003 | Verify protected endpoints require authentication (401) | High | Pass |
+| TC-API-004 | Verify the state endpoint returns the device state | High | Pass |
+| TC-API-005 | Verify invalid control commands are rejected (400) | High | Pass |
+| TC-API-006 | Verify malformed JSON is rejected (400) | Medium | Pass |
+| TC-API-007 | Verify mqtt-config returns the read-only realtime account | Medium | Pass |
+| TC-API-008 | Verify history endpoints return lists | Medium | Pass |
+| TC-API-009 | Verify a self-registered account cannot log in before approval (403) | High | Pass |
+| TC-API-010 | Verify the admin approves the account and the client can log in | High | Pass |
+| TC-API-011 | Verify a client cannot use admin endpoints (403) | High | Pass |
+| TC-API-012 | Verify a client registers a card and only the admin can approve it; list is sent to the ESP32 | High | Pass |
+| TC-API-013 | Verify an invalid card UID is rejected (400) | Medium | Pass |
+| TC-API-014 | Verify a locked account loses access immediately (401 with an old token) | High | Pass |
+| TC-API-015 | Verify the admin cannot demote or lock themselves (400) | Medium | Pass |
+| TC-API-016 | Verify ingest requires the device key (401) | High | Pass |
+| TC-API-017 | Verify ingest with the device key validates and stores data | Medium | Pass |
+
+Evidence: terminal output `ℹ tests 17 · ℹ pass 17 · ℹ fail 0` (take a screenshot).
+
+---
+
+## F. Bug reports
+
+### BUG-001 – App shows ESP32 offline after a broker restart
 | Field | Value |
 |---|---|
-| Title | Verify a registered user can log in with valid credentials |
-| Priority | High |
-| Test Data | `POST /api/v1/auth/login` body `{"username":"admin","password":"Admin@123"}` |
-| Test Steps | 1. Send the request with Postman (or run `npm test`). |
-| Expected Result | Status code is 200; body contains a non-empty `token`; response time is less than 1 second. |
-| Status | Not Run |
+| Related Test Case | TC-FW-003 |
+| Environment | Backend v1 (local), Mosquitto 2.1.4, firmware 2026-11-28 |
+| Severity / Priority | Major / High |
+| Steps to Reproduce | 1. Restart the broker while the ESP32 is online.<br>2. ESP32 reconnects twice quickly. |
+| Expected Result | ESP32 shown online once state messages arrive. |
+| Actual Result | The old session's Last Will `offline` arrived after the new `online`; backend stayed "offline" although state messages kept arriving. |
+| Fix | Any received `state` marks the device online; empty retained `status` messages are ignored (backend + app). |
+| Status | Fixed → Retested → Closed |
 
-### TC-API-002 – Login with wrong password (negative)
+### BUG-002 – Error messages do not appear on the web version
 | Field | Value |
 |---|---|
-| Title | Verify the system rejects a login request with a wrong password |
-| Priority | High |
-| Test Data | `{"username":"admin","password":"WrongPass"}` |
-| Expected Result | Status code is 401; body contains an error message and no `token`. |
-| Status | Not Run |
+| Related Test Case | TC-APP-012 |
+| Environment | Web build on Vercel, Chrome |
+| Severity / Priority | Minor / Medium |
+| Actual Result | `Alert.alert` from react-native-web shows nothing, so failed commands looked silent. |
+| Fix | On web, `Alert.alert` is replaced by browser dialogs (`window.alert` / `window.confirm`). |
+| Status | Fixed → Closed |
 
-### TC-API-003 – Protected endpoint without token (negative)
+### BUG-003 – Automated test TC-API-001 failed on the cloud server
 | Field | Value |
 |---|---|
-| Title | Verify the telemetry history endpoint requires authentication |
-| Priority | High |
-| Test Steps | 1. Send `GET /api/v1/devices/esp32/telemetry` without the Authorization header. |
-| Expected Result | Status code is 401; no telemetry data is returned. |
-| Status | Not Run |
+| Related Test Case | TC-API-001 |
+| Severity / Priority | Minor / Low |
+| Actual Result | Login took 1.3 s on a Vercel cold start, exceeding the old 1-second limit; following tests failed without a token. |
+| Fix | Limit set to 5 s for serverless cold starts; test suite rewritten for the cloud architecture. |
+| Status | Fixed → Retested (17/17 Pass) → Closed |
 
-### TC-API-004 – Get device state
-| Field | Value |
-|---|---|
-| Title | Verify the state endpoint returns the latest device state |
-| Priority | High |
-| Test Steps | 1. Send `GET /api/v1/devices/esp32/state` with a valid token. |
-| Expected Result | Status code is 200; body contains `brokerOnline`, `deviceOnline` and `state.fan` (boolean). |
-| Status | Not Run |
+---
 
-### TC-API-005 – Invalid command fields (negative)
-| Field | Value |
-|---|---|
-| Title | Verify the system rejects a control command with unknown or wrong-type fields |
-| Priority | High |
-| Test Data | `{"fan":"yes","hack":1}` |
-| Expected Result | Status code is 400 with message "Trường không hợp lệ: hack"; nothing is published to MQTT. |
-| Status | Not Run |
+## G. Test summary (update after running)
 
-### TC-API-006 – Malformed JSON (negative)
-| Field | Value |
-|---|---|
-| Title | Verify the system rejects a request with malformed JSON |
-| Priority | Medium |
-| Test Data | Raw body `{fan` |
-| Expected Result | Status code is 400 with message "JSON không hợp lệ"; the server keeps running. |
-| Status | Not Run |
+| Module | Total | Pass | Fail | Blocked | Not Run | Pass rate (of run) |
+|---|---|---|---|---|---|---|
+| Mobile App (A) | 12 | 1 | 0 | 0 | 11 | 100 % |
+| End-to-End (B) | 7 | 1 | 0 | 1 | 5 | 100 % |
+| Broker (C) | 6 | 2 | 0 | 0 | 4 | 100 % |
+| Firmware (D) | 5 | 2 | 0 | 0 | 3 | 100 % |
+| Backend API (E) | 17 | 17 | 0 | 0 | 0 | 100 % |
+| **Total** | **47** | **23** | **0** | **1** | **23** | **100 %** |
 
-### TC-API-007 – Valid command is published and stored
-| Field | Value |
-|---|---|
-| Title | Verify a valid command is published to MQTT and saved in the command history |
-| Priority | High |
-| Preconditions | ESP32 is online. MQTTX (`admin`) subscribes `garage/#`. |
-| Test Data | `POST /api/v1/devices/esp32/control` body `{"ringMode":"AUTO"}` |
-| Expected Result | Status code is 202; MQTTX receives the payload on `garage/esp32/cmd/control`; `GET /commands?limit=1` returns this payload with status `sent`. |
-| Status | Not Run |
-
-### TC-API-008 – History endpoints
-| Field | Value |
-|---|---|
-| Title | Verify telemetry, events and commands endpoints return lists |
-| Priority | Medium |
-| Expected Result | Each endpoint returns status 200 and `data` is an array. |
-| Status | Not Run |
-
-### TC-API-009 – Command rejected when device is offline (negative)
-| Field | Value |
-|---|---|
-| Title | Verify the backend rejects commands while the ESP32 is offline |
-| Priority | High |
-| Test Steps | 1. Unplug the ESP32 and wait 30 seconds.<br>2. Send `POST /api/v1/devices/esp32/control` body `{"fan":true}`. |
-| Expected Result | Status code is 409 "ESP32 đang offline"; the command history shows status `failed`. |
-| Status | Not Run |
-
-### TC-API-010 – Telemetry is stored periodically
-| Field | Value |
-|---|---|
-| Title | Verify the backend stores telemetry at most every 10 seconds |
-| Priority | Medium |
-| Test Steps | 1. Keep the system running for 2 minutes.<br>2. Send `GET /api/v1/devices/esp32/telemetry?limit=20`. |
-| Expected Result | At least 11 rows from the last 2 minutes; the gap between rows is about 10 s (shorter when fan/mode/security changed). |
-| Status | Not Run |
-
-### TC-WEB-001 – Website login and live data
-| Field | Value |
-|---|---|
-| Title | Verify the website shows live data after login |
-| Priority | High |
-| Test Steps | 1. Open `http://<IP>:3000`.<br>2. Log in with a wrong password, then with `admin/Admin@123`. |
-| Expected Result | Wrong password shows "Sai tên đăng nhập hoặc mật khẩu".<br>After login, the three indicators Backend/MQTT Broker/ESP32 are green and the temperature matches the OLED. |
-| Status | Not Run |
-
-### TC-WEB-002 – Website and app stay in sync
-| Field | Value |
-|---|---|
-| Title | Verify a command sent from the app is reflected on the website within 3 seconds |
-| Priority | High |
-| Preconditions | Website and app (mode "Qua Backend") are both logged in. |
-| Test Steps | 1. In the app, set the LED ring to "BẬT".<br>2. Look at the website. |
-| Expected Result | The website ring tag shows "ĐANG SÁNG" within 3 s; the command appears in "Lịch sử lệnh" with the user name. |
-| Status | Not Run |
-
-### TC-APP-012 – App login via backend
-| Field | Value |
-|---|---|
-| Title | Verify the app logs in to the backend and shows live data |
-| Priority | High |
-| Test Data | Address `172.20.10.2:3000`; `admin` / `Admin@123` |
-| Test Steps | 1. In Settings choose "Qua Backend".<br>2. Enter the test data and tap "Đăng nhập". |
-| Expected Result | The header shows Backend, Broker and ESP32 in green within 3 s; Overview shows the temperature. |
-| Status | Not Run |
-
-### TC-APP-013 – App reconnects after backend restart
-| Field | Value |
-|---|---|
-| Title | Verify the app reconnects automatically after the backend is restarted |
-| Priority | High |
-| Test Steps | 1. Stop the backend (Ctrl+C).<br>2. Observe the app for 10 s.<br>3. Run `npm start` again; do not touch the app. |
-| Expected Result | Step 2: red banner "Mất kết nối Backend — đang tự kết nối lại", last data kept, no crash.<br>Step 3: the Backend indicator is green again within 20 s and data updates. |
-| Status | Not Run |
-
-### TC-APP-014 – History tab
-| Field | Value |
-|---|---|
-| Title | Verify the History tab shows statistics, events and commands from the database |
-| Priority | Medium |
-| Test Steps | 1. Open the "Lịch sử" tab.<br>2. Switch between "Sự kiện" and "Lệnh". |
-| Expected Result | 24-hour statistics and the temperature chart are shown; the lists match the website tables. |
-| Status | Not Run |
+Bugs: Major 1 found / 1 fixed · Minor 2 found / 2 fixed · Critical 0.

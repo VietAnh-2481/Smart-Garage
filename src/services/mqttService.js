@@ -116,7 +116,7 @@ export class MqttService {
     });
   }
 
-  // TLS (wss): khi cấu hình yêu cầu (HiveMQ Cloud) hoặc trang web đang chạy https
+  // TLS (wss): khi cấu hình yêu cầu (EMQX Cloud) hoặc trang web đang chạy https
   useTls() {
     return !!this.settings?.tls || PAGE_IS_HTTPS;
   }

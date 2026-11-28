@@ -1,8 +1,9 @@
-// Tab "Tổng quan": số liệu chính + biểu đồ nhiệt độ
+// Tab "Tổng quan": cửa gara, số liệu chính, biểu đồ nhiệt độ
 import React from 'react';
 import { Text, View } from 'react-native';
 import { Card, Metric, Row, Tag, styles } from '../components/ui';
 import MiniChart from '../components/MiniChart';
+import DoorCard from '../components/DoorCard';
 import { colors } from '../theme';
 
 export default function OverviewScreen({ device }) {
@@ -30,6 +31,12 @@ export default function OverviewScreen({ device }) {
 
   return (
     <View>
+      {device.user?.role === 'admin' && device.pendingCount > 0 ? (
+        <Card title={`📥 ${device.pendingCount} yêu cầu đăng ký đang chờ duyệt`}>
+          <Text style={styles.muted}>Vào tab ⚙️ Cài đặt → Yêu cầu đăng ký để duyệt hoặc từ chối.</Text>
+        </Card>
+      ) : null}
+      <DoorCard device={device} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
         <Metric label="NHIỆT ĐỘ" value={tempText} unit="°C" sub={tempSub} color={s.sensorError ? colors.red : colors.orange} />
         <Metric label="ĐỘ ẨM" value={humText} unit="%" sub="Không khí" color={colors.cyan} />
@@ -46,7 +53,7 @@ export default function OverviewScreen({ device }) {
         {device.mode === 'backend' ? (
           <Row label="Máy chủ (Vercel)" sub={device.endpointLabel} right={<Tag text={device.apiOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.apiOnline} danger={!device.apiOnline} />} />
         ) : null}
-        <Row label="MQTT Broker" sub={device.mode === 'mqtt' ? device.endpointLabel : 'Realtime từ HiveMQ Cloud (wss)'} right={<Tag text={device.brokerOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
+        <Row label="MQTT Broker" sub={device.mode === 'mqtt' ? device.endpointLabel : 'Realtime từ EMQX Cloud (wss)'} right={<Tag text={device.brokerOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
         <Row label="ESP32" sub={'IP ' + (s.ip || '--')} right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
         {device.lastUpdate ? <Text style={styles.sub}>Bản tin gần nhất: {new Date(device.lastUpdate).toLocaleTimeString('vi-VN')}</Text> : null}
       </Card>

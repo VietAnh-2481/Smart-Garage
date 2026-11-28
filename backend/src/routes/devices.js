@@ -43,7 +43,7 @@ router.get('/esp32/mqtt-config', (req, res) => {
 // GET /api/v1/devices/esp32/telemetry?limit=100 — lịch sử cảm biến (mới nhất trước)
 router.get('/esp32/telemetry', async (req, res) => {
   const rows = await query(
-    `SELECT id, ${TS}, temp, hum, fan, mode, armed, alarm, ring_on, motion FROM telemetry ORDER BY id DESC LIMIT $1`,
+    `SELECT id, ${TS}, temp, hum, fan, mode, armed, alarm, ring_on, motion, door FROM telemetry ORDER BY id DESC LIMIT $1`,
     [limitOf(req.query.limit, 100, 1000)]
   );
   res.json({ ok: true, count: rows.length, data: rows });
@@ -103,7 +103,7 @@ async function sendCommand(req, res, topic, check) {
   res.status(202).json({ ok: true, command: { id: row.id, topic, payload: v.value } });
 }
 
-// POST /api/v1/devices/esp32/control  {"fan":true} | {"mode":"AUTO"} | {"ringMode":"ON"} | hẹn giờ
+// POST /api/v1/devices/esp32/control  {"fan":true} | {"mode":"AUTO"} | {"ringMode":"ON"} | {"door":"OPEN"} | hẹn giờ
 router.post('/esp32/control', (req, res) => sendCommand(req, res, config.topics.cmdControl, validateControl));
 
 // POST /api/v1/devices/esp32/security  {"armed":true}

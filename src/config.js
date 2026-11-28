@@ -18,10 +18,10 @@ export function defaultServerUrl() {
 
 // Cấu hình cho chế độ "MQTT trực tiếp" (trình bày tiêu chí A2: app tự subscribe/publish)
 export const DEFAULT_SETTINGS = {
-  host: '',               // Mosquitto: IP máy tính (172.20.10.2) · HiveMQ: xxxx.s1.eu.hivemq.cloud
-  port: '9001',           // Mosquitto ws: 9001 · HiveMQ wss: 8884
-  tls: false,             // HiveMQ Cloud bắt buộc bật TLS (wss)
-  username: 'app',        // tài khoản trong broker/passwd (Mosquitto) hoặc Access Management (HiveMQ)
+  host: '',               // Mosquitto: IP máy tính (172.20.10.2) · EMQX: xxxx.emqxsl.com
+  port: '9001',           // Mosquitto ws: 9001 · EMQX wss: 8084
+  tls: false,             // EMQX Cloud bắt buộc bật TLS (wss)
+  username: 'app',        // tài khoản trong broker/passwd (Mosquitto) hoặc Access Management (EMQX)
   password: 'app123',
   topicBase: 'garage/esp32',
 };

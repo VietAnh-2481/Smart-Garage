@@ -1,12 +1,48 @@
-// /api/v1/auth — đăng nhập, xem thông tin, quản lý người dùng (admin)
+// /api/v1/auth — đăng ký, đăng nhập, tài khoản cá nhân, quản trị người dùng (admin)
+//
+// Quy trình:
+//   Người mới  POST /register        -> tài khoản client, trạng thái "pending" (chưa đăng nhập được)
+//   Admin      PATCH /users/:name    {"status":"active"} -> duyệt -> client đăng nhập và điều khiển thiết bị
+//   Admin      POST /users           -> tạo thẳng tài khoản admin hoặc client (đã duyệt sẵn)
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { query } = require('../db');
 const { signToken, requireAuth, requireAdmin } = require('../auth');
+const { syncCardsToDevice } = require('../cardSync');
 
 const router = express.Router();
 
+const ROLES = ['admin', 'client'];
+const STATUSES = ['pending', 'active', 'disabled'];
+const USERNAME_RE = /^[a-zA-Z0-9_]{3,30}$/;
+const MAX_PENDING = 30; // chặn spam đăng ký
+
 const findUser = async (username) => (await query('SELECT * FROM users WHERE username = $1', [username]))[0];
+const cleanText = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+function checkNewAccount({ username, password }) {
+  if (typeof username !== 'string' || !USERNAME_RE.test(username.trim())) return 'Tên đăng nhập 3–30 ký tự, chỉ gồm chữ, số, dấu _';
+  if (typeof password !== 'string' || password.length < 6) return 'Mật khẩu tối thiểu 6 ký tự';
+  return '';
+}
+
+// POST /api/v1/auth/register  {"username","password","fullName","note"} — người mới tự đăng ký
+router.post('/register', async (req, res) => {
+  const b = req.body || {};
+  const err = checkNewAccount(b);
+  if (err) return res.status(400).json({ ok: false, error: err });
+  const fullName = cleanText(b.fullName, 60);
+  if (!fullName) return res.status(400).json({ ok: false, error: 'Nhập họ tên để quản trị viên biết bạn là ai' });
+  const username = b.username.trim();
+  if (await findUser(username)) return res.status(409).json({ ok: false, error: 'Tên đăng nhập đã có người dùng' });
+  const [{ n }] = await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`);
+  if (n >= MAX_PENDING) return res.status(429).json({ ok: false, error: 'Đang có quá nhiều yêu cầu chờ duyệt, thử lại sau' });
+  await query(
+    `INSERT INTO users (username, password_hash, role, status, full_name, note) VALUES ($1, $2, 'client', 'pending', $3, $4)`,
+    [username, bcrypt.hashSync(b.password, 10), fullName, cleanText(b.note, 200) || null]
+  );
+  res.status(201).json({ ok: true, message: 'Đã gửi yêu cầu. Chờ quản trị viên duyệt rồi đăng nhập.' });
+});
 
 // POST /api/v1/auth/login  {"username":"admin","password":"Admin@123"}
 router.post('/login', async (req, res) => {
@@ -18,12 +54,28 @@ router.post('/login', async (req, res) => {
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ ok: false, error: 'Sai tên đăng nhập hoặc mật khẩu' });
   }
-  res.json({ ok: true, token: signToken(user), user: { username: user.username, role: user.role } });
+  if (user.status === 'pending') return res.status(403).json({ ok: false, error: 'Tài khoản đang chờ quản trị viên duyệt', code: 'PENDING' });
+  if (user.status === 'disabled') return res.status(403).json({ ok: false, error: 'Tài khoản đã bị khoá. Liên hệ quản trị viên.', code: 'DISABLED' });
+  res.json({ ok: true, token: signToken(user), user: { username: user.username, role: user.role, fullName: user.full_name } });
 });
 
-// GET /api/v1/auth/me
-router.get('/me', requireAuth, (req, res) => {
-  res.json({ ok: true, user: { username: req.user.username, role: req.user.role } });
+// GET /api/v1/auth/me — thông tin người đang đăng nhập (+ số yêu cầu chờ duyệt nếu là admin)
+router.get('/me', requireAuth, async (req, res) => {
+  const [u] = await query('SELECT username, role, full_name FROM users WHERE id = $1', [req.user.id]);
+  let pendingCount = 0, pendingCards = 0;
+  if (u.role === 'admin') {
+    pendingCount = (await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`))[0].n;
+    pendingCards = (await query(`SELECT COUNT(*)::int AS n FROM cards WHERE status = 'pending'`))[0].n;
+  }
+  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name }, pendingCount, pendingCards });
+});
+
+// PATCH /api/v1/auth/me  {"fullName"} — tự sửa họ tên (hiện trên OLED và lịch sử ra vào khi quẹt thẻ)
+router.patch('/me', requireAuth, async (req, res) => {
+  const fullName = cleanText(req.body?.fullName, 60);
+  if (!fullName) return res.status(400).json({ ok: false, error: 'Nhập họ tên' });
+  await query('UPDATE users SET full_name = $1 WHERE id = $2', [fullName, req.user.id]);
+  res.json({ ok: true, fullName, device: await syncCardsToDevice() }); // tên mới gửi xuống ESP32
 });
 
 // POST /api/v1/auth/password  {"oldPassword","newPassword"} — tự đổi mật khẩu
@@ -40,34 +92,68 @@ router.post('/password', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-// GET /api/v1/auth/users  (admin) — danh sách tài khoản
+// ---------------- Quản trị người dùng (chỉ admin) ----------------
+
+// GET /api/v1/auth/users — danh sách tài khoản (chờ duyệt lên đầu)
 router.get('/users', requireAuth, requireAdmin, async (req, res) => {
   const rows = await query(
-    `SELECT id, username, role, to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') AS created_at
-     FROM users ORDER BY id`
+    `SELECT id, username, role, status, full_name AS "fullName", note,
+            to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') AS "createdAt"
+     FROM users ORDER BY (status = 'pending') DESC, id`
   );
   res.json({ ok: true, data: rows });
 });
 
-// POST /api/v1/auth/users  (admin) {"username":"sv01","password":"123456","role":"user"}
+// POST /api/v1/auth/users  {"username","password","role","fullName"} — admin tạo tài khoản (đã duyệt sẵn)
 router.post('/users', requireAuth, requireAdmin, async (req, res) => {
-  const { username, password, role = 'user' } = req.body || {};
-  if (typeof username !== 'string' || !/^[a-zA-Z0-9_]{3,30}$/.test(username)) {
-    return res.status(400).json({ ok: false, error: 'Tên đăng nhập 3–30 ký tự chữ/số/_' });
-  }
-  if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ ok: false, error: 'Mật khẩu tối thiểu 6 ký tự' });
-  if (!['user', 'admin'].includes(role)) return res.status(400).json({ ok: false, error: 'role là user hoặc admin' });
+  const b = req.body || {};
+  const err = checkNewAccount(b);
+  if (err) return res.status(400).json({ ok: false, error: err });
+  const role = b.role || 'client';
+  if (!ROLES.includes(role)) return res.status(400).json({ ok: false, error: 'Vai trò phải là admin hoặc client' });
+  const username = b.username.trim();
   if (await findUser(username)) return res.status(409).json({ ok: false, error: 'Tên đăng nhập đã tồn tại' });
-  await query('INSERT INTO users (username, password_hash, role) VALUES ($1, $2, $3)', [username, bcrypt.hashSync(password, 10), role]);
-  res.status(201).json({ ok: true, user: { username, role } });
+  await query(
+    `INSERT INTO users (username, password_hash, role, status, full_name) VALUES ($1, $2, $3, 'active', $4)`,
+    [username, bcrypt.hashSync(b.password, 10), role, cleanText(b.fullName, 60) || null]
+  );
+  res.status(201).json({ ok: true, user: { username, role, status: 'active' } });
 });
 
-// DELETE /api/v1/auth/users/:username  (admin) — không tự xoá chính mình
+// Không cho làm mất quản trị viên cuối cùng (hệ thống sẽ không còn ai quản lý)
+async function wouldRemoveLastAdmin(target, next) {
+  if (target.role !== 'admin' || target.status !== 'active') return false;
+  if (next.role === 'admin' && next.status === 'active') return false;
+  const [{ n }] = await query(`SELECT COUNT(*)::int AS n FROM users WHERE role = 'admin' AND status = 'active'`);
+  return n <= 1;
+}
+
+// PATCH /api/v1/auth/users/:username  {"status":"active"|"disabled", "role":"admin"|"client"}
+//   duyệt đăng ký (pending -> active), khoá / mở khoá, cấp hoặc thu quyền admin
+router.patch('/users/:username', requireAuth, requireAdmin, async (req, res) => {
+  const target = await findUser(req.params.username);
+  if (!target) return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản' });
+  const { status, role } = req.body || {};
+  if (status !== undefined && !STATUSES.includes(status)) return res.status(400).json({ ok: false, error: 'status không hợp lệ' });
+  if (role !== undefined && !ROLES.includes(role)) return res.status(400).json({ ok: false, error: 'Vai trò phải là admin hoặc client' });
+  if (status === undefined && role === undefined) return res.status(400).json({ ok: false, error: 'Không có thay đổi' });
+  if (target.id === req.user.id) return res.status(400).json({ ok: false, error: 'Không thể tự đổi quyền/khoá chính mình' });
+  const next = { role: role ?? target.role, status: status ?? target.status };
+  if (await wouldRemoveLastAdmin(target, next)) return res.status(400).json({ ok: false, error: 'Phải còn ít nhất 1 quản trị viên' });
+  await query('UPDATE users SET role = $1, status = $2 WHERE id = $3', [next.role, next.status, target.id]);
+  // Khoá / mở khoá tài khoản -> thẻ của người đó mất / có lại hiệu lực trên ESP32
+  const device = next.status !== target.status ? await syncCardsToDevice() : undefined;
+  res.json({ ok: true, user: { username: target.username, ...next }, device });
+});
+
+// DELETE /api/v1/auth/users/:username  (admin) — xoá tài khoản / từ chối đăng ký
 router.delete('/users/:username', requireAuth, requireAdmin, async (req, res) => {
-  if (req.params.username === req.user.username) return res.status(400).json({ ok: false, error: 'Không thể xoá tài khoản đang đăng nhập' });
-  const rows = await query('DELETE FROM users WHERE username = $1 RETURNING id', [req.params.username]);
-  if (!rows.length) return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản' });
-  res.json({ ok: true });
+  const target = await findUser(req.params.username);
+  if (!target) return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản' });
+  if (target.id === req.user.id) return res.status(400).json({ ok: false, error: 'Không thể xoá tài khoản đang đăng nhập' });
+  if (await wouldRemoveLastAdmin(target, { role: 'none', status: 'none' })) return res.status(400).json({ ok: false, error: 'Phải còn ít nhất 1 quản trị viên' });
+  await query('DELETE FROM users WHERE id = $1', [target.id]); // thẻ của người này bị xoá theo (ON DELETE CASCADE)
+  res.json({ ok: true, device: await syncCardsToDevice() });
 });
 
 module.exports = router;

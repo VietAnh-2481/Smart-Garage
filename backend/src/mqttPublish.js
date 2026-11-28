@@ -1,5 +1,5 @@
 // =====================================================================
-// mqttPublish.js — Gửi lệnh lên broker (HiveMQ Cloud hoặc Mosquitto).
+// mqttPublish.js — Gửi lệnh lên broker (EMQX Cloud hoặc Mosquitto).
 // Vercel serverless không giữ được kết nối lâu dài, nên mỗi lệnh:
 //   kết nối -> publish QoS 1 -> chờ PUBACK (broker xác nhận) -> ngắt.
 // Mất khoảng 0,5–1,5 giây.
@@ -9,7 +9,8 @@ const config = require('./config');
 
 const TIMEOUT_MS = 8000;
 
-function publishOnce(topic, payloadObj) {
+// payload: object (gửi dạng JSON) hoặc chuỗi; retain = broker giữ lại bản tin mới nhất cho client kết nối sau
+function publishOnce(topic, payload, { retain = false } = {}) {
   return new Promise((resolve, reject) => {
     const client = mqtt.connect(config.mqtt.url, {
       username: config.mqtt.username,
@@ -30,7 +31,8 @@ function publishOnce(topic, payloadObj) {
     };
     const timer = setTimeout(() => finish(new Error('quá thời gian chờ broker')), TIMEOUT_MS);
     client.on('connect', () => {
-      client.publish(topic, JSON.stringify(payloadObj), { qos: 1 }, (err) => finish(err));
+      const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+      client.publish(topic, body, { qos: 1, retain }, (err) => finish(err));
     });
     client.on('error', (err) => finish(err));
   });

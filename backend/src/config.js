@@ -19,12 +19,15 @@ module.exports = {
   adminUser: process.env.ADMIN_USER || 'admin',
   adminPass: process.env.ADMIN_PASS || 'Admin@123',
 
+  // Thẻ RFID có sẵn từ firmware cũ, tự gán cho admin khi bảng thẻ còn trống
+  seedCardUid: process.env.SEED_CARD_UID || '1D 34 E9 00',
+
   // Khoá bí mật ESP32 gửi kèm header X-Device-Key khi POST /api/v1/ingest/*
   deviceKey: process.env.DEVICE_KEY || '',
 
   // Broker MQTT: backend chỉ dùng để PUBLISH lệnh (QoS 1)
   mqtt: {
-    url: process.env.MQTT_URL || 'mqtt://localhost:1883',   // HiveMQ: mqtts://<cluster>:8883
+    url: process.env.MQTT_URL || 'mqtt://localhost:1883',   // EMQX: mqtts://<address>:8883
     username: process.env.MQTT_USER || 'backend',
     password: process.env.MQTT_PASS || 'backend123',
   },
@@ -32,7 +35,7 @@ module.exports = {
   // Broker cho app/website nhận realtime (WebSocket). Tài khoản CHỈ ĐỌC,
   // chỉ cấp cho người đã đăng nhập qua GET /api/v1/devices/esp32/mqtt-config
   mqttWeb: {
-    url: process.env.MQTT_WS_URL || 'ws://localhost:9001/mqtt', // HiveMQ: wss://<cluster>:8884/mqtt
+    url: process.env.MQTT_WS_URL || 'ws://localhost:9001/mqtt', // EMQX: wss://<address>:8084/mqtt
     username: process.env.MQTT_WEB_USER || 'app',
     password: process.env.MQTT_WEB_PASS || 'app123',
   },
@@ -44,6 +47,7 @@ module.exports = {
     event: `${base}/event`,
     cmdControl: `${base}/cmd/control`,
     cmdSecurity: `${base}/cmd/security`,
+    cmdCards: `${base}/cmd/cards`, // backend -> ESP32: danh sách thẻ hợp lệ (retain)
   },
 
   // ESP32 gửi trạng thái lên /ingest 30 giây/lần -> quá 90 giây không có = offline

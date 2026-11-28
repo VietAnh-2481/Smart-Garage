@@ -39,18 +39,21 @@ router.post('/state', async (req, res) => {
     [JSON.stringify(s)]
   );
   await query(
-    `INSERT INTO telemetry (temp, hum, fan, mode, armed, alarm, ring_on, motion) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [num(s.temp), num(s.hum), bool(s.fan), String(s.mode), bool(s.armed), bool(s.alarm), bool(s.ringOn), bool(s.motion)]
+    `INSERT INTO telemetry (temp, hum, fan, mode, armed, alarm, ring_on, motion, door) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [num(s.temp), num(s.hum), bool(s.fan), String(s.mode), bool(s.armed), bool(s.alarm), bool(s.ringOn), bool(s.motion),
+     typeof s.door === 'string' ? s.door.slice(0, 10) : null]
   );
   res.json({ ok: true });
 });
 
 router.post('/event', async (req, res) => {
-  const { type, msg } = req.body || {};
+  const { type, msg, uid } = req.body || {};
   if (typeof type !== 'string' || !/^[A-Z_]{2,20}$/.test(type) || typeof msg !== 'string' || !msg.trim()) {
-    return res.status(400).json({ ok: false, error: 'Cần {"type":"RFID","msg":"..."}' });
+    return res.status(400).json({ ok: false, error: 'Cần {"type":"RFID","msg":"...","uid":"(tuỳ chọn)"}' });
   }
-  await query('INSERT INTO events (type, msg) VALUES ($1, $2)', [type, msg.slice(0, 300)]);
+  // uid: mã thẻ RFID dạng "1D 34 E9 00" (sự kiện quét thẻ) -> dùng cho lịch sử ra vào theo chủ thẻ
+  const cardUid = typeof uid === 'string' && /^[0-9A-F]{2}( [0-9A-F]{2}){3,9}$/.test(uid) ? uid : null;
+  await query('INSERT INTO events (type, msg, uid) VALUES ($1, $2, $3)', [type, msg.slice(0, 300), cardUid]);
   res.json({ ok: true });
 });
 

@@ -1,8 +1,8 @@
 // =====================================================================
 // useBackendDevice.js — CHẾ ĐỘ "Cloud" (mặc định):
 //   - Đăng nhập tài khoản/mật khẩu với máy chủ Vercel -> nhận JWT
-//   - Lấy cấu hình broker (tài khoản CHỈ ĐỌC) -> nhận REALTIME thẳng từ HiveMQ Cloud (wss)
-//   - Gửi lệnh qua REST: app -> Vercel -> HiveMQ (QoS 1) -> ESP32
+//   - Lấy cấu hình broker (tài khoản CHỈ ĐỌC) -> nhận REALTIME thẳng từ EMQX Cloud (wss)
+//   - Gửi lệnh qua REST: app -> Vercel -> EMQX (QoS 1) -> ESP32
 //   - Đọc lịch sử (cảm biến, sự kiện, lệnh) từ database Postgres (Neon)
 // Trả về cùng "giao diện" với useMqttDevice để các màn hình dùng chung.
 // =====================================================================
@@ -27,6 +27,8 @@ export function useBackendDevice() {
   const mq = useMemo(() => new MqttService(), []);
   const [cfg, setCfg] = useState(null); // { serverUrl, username, token } — null = đang đọc bộ nhớ
   const [user, setUser] = useState(null);
+  const [pendingCount, setPendingCount] = useState(0); // admin: số yêu cầu đăng ký chờ duyệt
+  const [pendingCards, setPendingCards] = useState(0); // admin: số thẻ chờ duyệt
   const [apiOk, setApiOk] = useState(false);
   const [apiDetail, setApiDetail] = useState('');
   const [conn, setConn] = useState({ state: ConnState.IDLE, detail: '' });
@@ -128,6 +130,8 @@ export function useBackendDevice() {
         const me = await api('/auth/me');
         if (cancelled) return;
         setUser(me.user);
+        setPendingCount(me.pendingCount || 0);
+        setPendingCards(me.pendingCards || 0);
         // Trạng thái cuối cùng lưu trong database (hiện ngay, trước khi realtime kịp về)
         api('/devices/esp32/state')
           .then((r) => { if (!cancelled && r.state) setState((old) => old || r.state); })
@@ -157,7 +161,10 @@ export function useBackendDevice() {
   }, []);
   useEffect(() => {
     if (!cfg?.token) return;
-    const id = setInterval(() => api('/auth/me').catch(() => {}), API_CHECK_MS);
+    // Kiểm tra định kỳ: máy chủ còn sống, tài khoản còn hiệu lực (bị khoá -> đăng xuất), số yêu cầu chờ duyệt
+    const id = setInterval(() => {
+      api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); }).catch(() => {});
+    }, API_CHECK_MS);
     return () => clearInterval(id);
   }, [cfg, api]);
 
@@ -207,7 +214,7 @@ export function useBackendDevice() {
     mode: 'backend',
     endpointLabel: cfg?.serverUrl || '',
     configured: !!cfg?.token,
-    backend: cfg, user, login, logout: () => logout(), api,
+    backend: cfg, user, pendingCount, setPendingCount, pendingCards, login, logout: () => logout(), api,
     apiOnline: apiOk, apiDetail,
     conn, brokerOnline, deviceOnline, deviceStatus,
     topics, settings: null,
@@ -216,7 +223,9 @@ export function useBackendDevice() {
     busy, control, security,
     reconnect: () => {
       mq.reconnectNow();
-      if (cfgRef.current?.token) api('/auth/me').catch(() => {});
+      if (cfgRef.current?.token) {
+        api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); }).catch(() => {});
+      }
     },
   };
 }

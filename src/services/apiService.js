@@ -68,3 +68,7 @@ export async function request(baseUrl, path, { method = 'GET', body, token } = {
 
 export const login = (baseUrl, username, password) =>
   request(baseUrl, '/auth/login', { method: 'POST', body: { username, password } });
+
+// Người mới tự đăng ký -> tài khoản chờ quản trị viên duyệt
+export const register = (baseUrl, { username, password, fullName, note }) =>
+  request(baseUrl, '/auth/register', { method: 'POST', body: { username, password, fullName, note } });

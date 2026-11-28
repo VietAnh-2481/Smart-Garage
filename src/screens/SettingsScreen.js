@@ -57,11 +57,11 @@ function MqttSettings({ device }) {
 
       <Card title="Cấu hình MQTT Broker">
         <Text style={[styles.muted, { marginBottom: 10 }]}>
-          Mosquitto trên máy tính: IP máy, cổng 9001, tắt TLS (cùng Wi-Fi).{'\n'}HiveMQ Cloud: Cluster URL, cổng 8884, bật TLS (dùng ở đâu cũng được).
+          Mosquitto trên máy tính: IP máy, cổng 9001, tắt TLS (cùng Wi-Fi).{'\n'}EMQX Cloud: Address (…emqxsl.com), cổng 8084, bật TLS (dùng ở đâu cũng được).
         </Text>
-        <Field label="IP / tên máy broker" value={form.host} onChangeText={set('host')} error={errors.host} placeholder="172.20.10.2 hoặc xxxx.hivemq.cloud" keyboardType="url" />
+        <Field label="IP / tên máy broker" value={form.host} onChangeText={set('host')} error={errors.host} placeholder="172.20.10.2 hoặc xxxx.emqxsl.com" keyboardType="url" />
         <Field label="Cổng WebSocket" value={String(form.port)} onChangeText={set('port')} error={errors.port} placeholder="9001" keyboardType="number-pad" />
-        <Row label="Bảo mật TLS (wss)" sub="Bắt buộc với HiveMQ Cloud" right={<Toggle value={form.tls} onValueChange={(v) => setForm((f) => ({ ...f, tls: v }))} />} />
+        <Row label="Bảo mật TLS (wss)" sub="Bắt buộc với EMQX Cloud" right={<Toggle value={form.tls} onValueChange={(v) => setForm((f) => ({ ...f, tls: v }))} />} />
         <View style={{ height: 10 }} />
         <Field label="Tài khoản" value={form.username} onChangeText={set('username')} error={errors.username} placeholder="app" />
         <Field label="Mật khẩu" value={form.password} onChangeText={set('password')} error={errors.password} placeholder="app123" secureTextEntry />
@@ -94,8 +94,8 @@ export default function SettingsScreen({ device, onModeChange }) {
         />
         <Text style={styles.muted}>
           {device.mode === 'backend'
-            ? 'Đăng nhập tài khoản, dùng ở bất kỳ đâu có Internet. Realtime từ HiveMQ Cloud, lệnh và lịch sử qua máy chủ Vercel.'
-            : 'App tự kết nối broker (Mosquitto ws 9001 hoặc HiveMQ wss 8884), tự subscribe/publish topic. Không có lịch sử.'}
+            ? 'Đăng nhập tài khoản, dùng ở bất kỳ đâu có Internet. Realtime từ EMQX Cloud, lệnh và lịch sử qua máy chủ Vercel.'
+            : 'App tự kết nối broker (Mosquitto ws 9001 hoặc EMQX Cloud wss 8084), tự subscribe/publish topic. Không có lịch sử.'}
         </Text>
       </Card>
       {device.mode === 'backend' ? <AccountSettings device={device} /> : <MqttSettings device={device} />}
@@ -109,8 +109,8 @@ function AccountSettings({ device }) {
   const u = device.user || {};
   return (
     <View>
-      <Card title="Tài khoản" right={<Tag text={u.role === 'admin' ? 'QUẢN TRỊ' : 'NGƯỜI DÙNG'} on />}>
-        <Row label={u.username || device.backend?.username || '--'} sub={'Máy chủ: ' + (device.backend?.serverUrl || '')} />
+      <Card title="Tài khoản của bạn" right={<Tag text={u.role === 'admin' ? 'QUẢN TRỊ' : 'NGƯỜI DÙNG'} on />}>
+        <Row label={u.fullName || u.username || device.backend?.username || '--'} sub={'@' + (u.username || '') + ' · Máy chủ: ' + (device.backend?.serverUrl || '')} />
         <Row label="Máy chủ" right={<Tag text={device.apiOnline ? 'OK' : 'LỖI'} on={device.apiOnline} danger={!device.apiOnline} />} />
         <Row label="MQTT Broker (realtime)" sub={device.conn.detail || undefined} right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
         <Row label="ESP32" right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
@@ -118,9 +118,34 @@ function AccountSettings({ device }) {
         <Button title="Kết nối lại ngay" onPress={device.reconnect} disabled={device.brokerOnline && device.apiOnline} />
         <Button title="Đăng xuất" variant="danger" onPress={device.logout} />
       </Card>
+      <EditName device={device} />
       <ChangePassword device={device} />
       {u.role === 'admin' ? <UserAdmin device={device} /> : null}
     </View>
+  );
+}
+
+// Họ tên hiển thị trên OLED ("XIN CHÀO ...") và lịch sử ra vào khi quẹt thẻ
+function EditName({ device }) {
+  const [name, setName] = useState(device.user?.fullName || '');
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { setName(device.user?.fullName || ''); }, [device.user?.fullName]);
+  const save = async () => {
+    setMsg(null);
+    try {
+      const r = await device.api('/auth/me', { method: 'PATCH', body: { fullName: name.trim() } });
+      setMsg({ err: false, text: 'Đã lưu họ tên' + (r.device && !r.device.synced ? ' (chưa gửi được xuống ESP32)' : '') });
+      device.reconnect();
+    } catch (e) {
+      setMsg({ err: true, text: e.message });
+    }
+  };
+  return (
+    <Card title="🪪 Họ tên">
+      <Field label="Hiện trên màn hình ESP32 và lịch sử ra vào khi bạn quẹt thẻ" value={name} onChangeText={setName} autoCapitalize="words" />
+      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
+      <Button title="Lưu họ tên" onPress={save} disabled={!name.trim() || name.trim() === device.user?.fullName} />
+    </Card>
   );
 }
 
@@ -155,67 +180,156 @@ function ChangePassword({ device }) {
   );
 }
 
-// Quản trị viên cấp tài khoản cho người khác (gia đình, bạn cùng nhóm...)
+// ---------------- Quản trị người dùng (chỉ admin) ----------------
+const ROLE_TEXT = { admin: 'Quản trị', client: 'Người dùng' };
+const STATUS_TEXT = { pending: 'CHỜ DUYỆT', active: 'ĐANG DÙNG', disabled: 'ĐÃ KHOÁ' };
+
+function confirmAction(title, message, onYes) {
+  if (Platform.OS === 'web') {
+    if (window.confirm(`${title}\n\n${message}`)) onYes();
+  } else {
+    Alert.alert(title, message, [{ text: 'Huỷ', style: 'cancel' }, { text: 'Đồng ý', onPress: onYes }]);
+  }
+}
+
 function UserAdmin({ device }) {
   const [users, setUsers] = useState([]);
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [role, setRole] = useState('user');
   const [msg, setMsg] = useState(null);
-  const [loading, setLoading] = useState(false);
   const api = device.api;
+  const setPendingCount = device.setPendingCount;
 
   const load = useCallback(() => {
-    api('/auth/users').then((r) => setUsers(r.data)).catch((e) => setMsg({ err: true, text: e.message }));
-  }, [api]);
+    api('/auth/users')
+      .then((r) => {
+        setUsers(r.data);
+        setPendingCount?.(r.data.filter((u) => u.status === 'pending').length);
+      })
+      .catch((e) => setMsg({ err: true, text: e.message }));
+  }, [api, setPendingCount]);
   useEffect(() => { load(); }, [load]);
+
+  const act = async (fn, okText) => {
+    setMsg(null);
+    try {
+      await fn();
+      setMsg({ err: false, text: okText });
+      load();
+    } catch (e) {
+      setMsg({ err: true, text: e.message });
+    }
+  };
+  const patch = (u, body, okText) => act(() => api('/auth/users/' + encodeURIComponent(u.username), { method: 'PATCH', body }), okText);
+  const remove = (u, title, okText) =>
+    confirmAction(title, `${u.fullName || u.username} (${u.username})`, () =>
+      act(() => api('/auth/users/' + encodeURIComponent(u.username), { method: 'DELETE' }), okText));
+
+  const pending = users.filter((u) => u.status === 'pending');
+  const others = users.filter((u) => u.status !== 'pending');
+  const me = device.user?.username;
+
+  return (
+    <View>
+      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.err ? '⚠ ' : '✓ '}{msg.text}</Text> : null}
+
+      <Card title="📥 Yêu cầu đăng ký" right={<Tag text={`${pending.length} chờ duyệt`} on={!pending.length} danger={pending.length > 0} />}>
+        {pending.length === 0 ? (
+          <Text style={styles.muted}>Không có yêu cầu nào đang chờ.</Text>
+        ) : (
+          pending.map((u) => (
+            <View key={u.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
+              <Text style={styles.rowLabel}>{u.fullName || u.username}</Text>
+              <Text style={styles.sub}>@{u.username} · gửi lúc {u.createdAt}</Text>
+              {u.note ? <Text style={[styles.muted, { marginTop: 4 }]}>💬 {u.note}</Text> : null}
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Button title="✓ Duyệt" variant="primary" onPress={() => patch(u, { status: 'active' }, `Đã duyệt ${u.username} — có thể đăng nhập`)} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Button title="✕ Từ chối" variant="danger" onPress={() => remove(u, 'Từ chối và xoá yêu cầu đăng ký?', `Đã từ chối ${u.username}`)} />
+                </View>
+              </View>
+            </View>
+          ))
+        )}
+      </Card>
+
+      <Card title="👥 Tài khoản" right={<Text style={styles.sub}>{others.length} tài khoản</Text>}>
+        {others.map((u) => {
+          const isMe = u.username === me;
+          return (
+            <View key={u.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowLabel}>{u.fullName || u.username}{isMe ? ' (bạn)' : ''}</Text>
+                  <Text style={styles.sub}>@{u.username} · {ROLE_TEXT[u.role] || u.role} · tạo {u.createdAt}</Text>
+                </View>
+                <Tag text={STATUS_TEXT[u.status]} on={u.status === 'active'} danger={u.status === 'disabled'} />
+              </View>
+              {!isMe ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 8 }}>
+                  <Link
+                    text={u.role === 'admin' ? 'Hạ xuống Người dùng' : 'Cấp quyền Quản trị'}
+                    onPress={() => confirmAction(
+                      u.role === 'admin' ? 'Thu quyền quản trị?' : 'Cấp quyền quản trị?',
+                      u.role === 'admin' ? `${u.username} sẽ không quản lý tài khoản được nữa.` : `${u.username} sẽ duyệt, tạo, khoá được tài khoản khác.`,
+                      () => patch(u, { role: u.role === 'admin' ? 'client' : 'admin' }, 'Đã đổi quyền ' + u.username))}
+                  />
+                  <Link
+                    text={u.status === 'disabled' ? 'Mở khoá' : 'Khoá'}
+                    danger={u.status !== 'disabled'}
+                    onPress={() => patch(u, { status: u.status === 'disabled' ? 'active' : 'disabled' }, (u.status === 'disabled' ? 'Đã mở khoá ' : 'Đã khoá ') + u.username)}
+                  />
+                  <Link text="Xoá" danger onPress={() => remove(u, 'Xoá tài khoản?', 'Đã xoá ' + u.username)} />
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
+      </Card>
+
+      <CreateUser device={device} onCreated={load} />
+    </View>
+  );
+}
+
+function Link({ text, onPress, danger }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={6}>
+      <Text style={{ color: danger ? colors.red : colors.cyan, fontWeight: '700', fontSize: 13 }}>{text}</Text>
+    </Pressable>
+  );
+}
+
+// Admin tạo thẳng tài khoản (đã duyệt sẵn), chọn vai trò Quản trị hoặc Người dùng
+function CreateUser({ device, onCreated }) {
+  const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState('client');
+  const [msg, setMsg] = useState(null);
+  const [loading, setLoading] = useState(false);
 
   const create = async () => {
     setLoading(true);
+    setMsg(null);
     try {
-      await api('/auth/users', { method: 'POST', body: { username: username.trim(), password, role } });
-      setMsg({ err: false, text: `Đã tạo tài khoản ${username.trim()}` });
-      setUsername(''); setPassword('');
-      load();
+      await device.api('/auth/users', { method: 'POST', body: { username: username.trim(), password, role, fullName: fullName.trim() } });
+      setMsg({ err: false, text: `Đã tạo ${role === 'admin' ? 'quản trị viên' : 'người dùng'} ${username.trim()}` });
+      setFullName(''); setUsername(''); setPassword('');
+      onCreated();
     } catch (e) {
       setMsg({ err: true, text: e.message });
     } finally {
       setLoading(false);
     }
   };
-  const remove = (name) => {
-    const doIt = async () => {
-      try {
-        await api('/auth/users/' + encodeURIComponent(name), { method: 'DELETE' });
-        load();
-      } catch (e) {
-        setMsg({ err: true, text: e.message });
-      }
-    };
-    if (Platform.OS === 'web') {
-      if (window.confirm(`Xoá tài khoản ${name}?`)) doIt();
-    } else {
-      Alert.alert('Xoá tài khoản', `Xoá tài khoản ${name}?`, [{ text: 'Huỷ' }, { text: 'Xoá', style: 'destructive', onPress: doIt }]);
-    }
-  };
 
   return (
-    <Card title="👥 Quản lý tài khoản" right={<Text style={styles.sub}>{users.length} tài khoản</Text>}>
-      {users.map((x) => (
-        <Row
-          key={x.id}
-          label={x.username}
-          sub={`${x.role === 'admin' ? 'Quản trị' : 'Người dùng'} · tạo ${x.created_at}`}
-          right={x.username === device.user?.username ? <Tag text="BẠN" on /> : (
-            <Pressable onPress={() => remove(x.username)} hitSlop={8}><Text style={{ color: colors.red, fontWeight: '700' }}>Xoá</Text></Pressable>
-          )}
-        />
-      ))}
-      <View style={{ height: 12 }} />
-      <Text style={[styles.rowLabel, { marginBottom: 8 }]}>Cấp tài khoản mới</Text>
+    <Card title="➕ Tạo tài khoản mới">
+      <Field label="Họ tên" value={fullName} onChangeText={setFullName} />
       <Field label="Tên đăng nhập (3–30 ký tự chữ/số/_)" value={username} onChangeText={setUsername} />
       <Field label="Mật khẩu (≥ 6 ký tự)" value={password} onChangeText={setPassword} secureTextEntry />
-      <Segmented value={role} onChange={setRole} options={[{ label: 'Người dùng', value: 'user' }, { label: 'Quản trị', value: 'admin' }]} />
+      <Segmented value={role} onChange={setRole} options={[{ label: '👤 Người dùng', value: 'client' }, { label: '🛡 Quản trị', value: 'admin' }]} />
       {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
       <Button title="Tạo tài khoản" variant="primary" onPress={create} loading={loading} disabled={!username.trim() || !password} />
     </Card>

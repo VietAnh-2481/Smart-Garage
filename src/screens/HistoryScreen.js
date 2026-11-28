@@ -77,7 +77,7 @@ export default function HistoryScreen({ device }) {
         />
         {tab === 'events'
           ? data.events.map((e) => (
-              <Line key={'e' + e.id} time={e.ts} tag={e.type} danger={e.type === 'BAO_DONG' || e.type === 'LOI'} text={e.msg} />
+              <Line key={'e' + e.id} time={e.ts} tag={e.type} danger={e.type === 'BAO_DONG' || e.type === 'LOI' || e.type === 'CANH_BAO'} text={e.msg} />
             ))
           : data.commands.map((c) => (
               <Line key={'c' + c.id} time={c.ts} tag={c.status} danger={c.status !== 'sent'} text={`${c.username}: ${c.payload}${c.error ? ' — ' + c.error : ''}`} />

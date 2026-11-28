@@ -9,6 +9,7 @@
 #include <SPI.h>
 #include <MFRC522.h>
 #include <Adafruit_NeoPixel.h>
+#include <Preferences.h>          // luu danh sach the vao bo nho flash (NVS)
 #include "secrets.h"            // mat khau MQTT, DEVICE_KEY (khong dua len GitHub; mau: secrets.example.h)
 
 // ===== WI-FI: KHONG ghi cung trong code (WiFiManager) =====
@@ -49,6 +50,7 @@ const char* TOPIC_STATUS       = TOPIC_BASE "/status";       // ESP32 -> app : "
 const char* TOPIC_EVENT        = TOPIC_BASE "/event";        // ESP32 -> app : su kien RFID, bao dong, lenh
 const char* TOPIC_CMD_CONTROL  = TOPIC_BASE "/cmd/control";  // app -> ESP32 : quat, che do, LED, hen gio
 const char* TOPIC_CMD_SECURITY = TOPIC_BASE "/cmd/security"; // app -> ESP32 : bat/tat bao ve
+const char* TOPIC_CMD_CARDS    = TOPIC_BASE "/cmd/cards";    // may chu -> ESP32 : danh sach the hop le (retain)
 const unsigned long CHU_KY_GUI_TRANG_THAI = 2000;  // gui trang thai dinh ky 2 giay
 const unsigned long CHU_KY_THU_LAI_MQTT = 3000;    // mat broker: thu ket noi lai moi 3 giay
 const unsigned long CHU_KY_THU_LAI_WIFI = 10000;   // mat Wi-Fi: thu ket noi lai moi 10 giay
@@ -71,6 +73,17 @@ const unsigned long CHU_KY_THU_LAI_WIFI = 10000;   // mat Wi-Fi: thu ket noi lai
 // Cam bien anh sang 3 chan VCC/GND/DO: dung ngo ra so DO
 #define LIGHT_SENSOR_PIN 34
 
+// ===== CUA GARA: servo SG90 =====
+// Day cam (tin hieu) -> GPIO15 ; do -> 5V (VIN) ; nau -> GND chung voi ESP32
+#define SERVO_PIN 15
+const int GOC_CUA_DONG = 0;                        // goc servo khi cua dong (chinh theo mo hinh)
+const int GOC_CUA_MO = 90;                         // goc servo khi cua mo
+const unsigned long THOI_GIAN_TU_DONG_CUA = 20000; // mo qua 20 giay -> tu dong (0 = tat)
+// Coi va servo dung 2 kenh PWM thuoc 2 bo dinh thoi khac nhau (kenh 0 -> timer 0, kenh 2 -> timer 1)
+// de tieng coi (doi tan so) khong lam servo bi giat.
+const uint8_t KENH_PWM_COI = 0;
+const uint8_t KENH_PWM_SERVO = 2;
+
 U8G2_SH1106_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
 DHT dht(DHT_PIN, DHT_TYPE);
 MFRC522 rfid(RFID_SS_PIN, RFID_RST_PIN);
@@ -84,27 +97,51 @@ PubSubClient mqtt(wifiClient);
 WiFiManager wm;
 bool dangCaiDatWiFi = false;   // dang phat Wi-Fi "SmartGarage-Setup" cho nguoi dung cai dat
 void hienThiCaiDatWiFi();
-void hangDoiSuKienBackend(const char* loai, const String& noiDung);
+void hangDoiSuKienBackend(const char* loai, const String& noiDung, const String& uid);
+String chuoiJsonAnToan(const String& v);
 bool canGuiTrangThaiNgay = false;   // dat = true khi trang thai vua doi -> gui MQTT ngay
 String jsonDaGuiCuoi = "";          // de chi gui khi co thay doi
-void guiSuKien(const char* loai, const String& noiDung);   // khai bao truoc (dinh nghia o phan MQTT)
+void guiSuKien(const char* loai, const String& noiDung, const String& uid = "");   // uid: ma the (neu la su kien quet the)
+void moCua(const String& nguon);
+void dongCua(const String& nguon);
+String trangThaiCua();
+bool cuaMo = false;                 // muc tieu hien tai: true = mo
+int gocCua = GOC_CUA_DONG;          // goc servo hien tai
+int gocCuaMucTieu = GOC_CUA_DONG;   // goc servo dang quay toi
+unsigned long lucMoCua = 0, lucDongCua = 0;
 void guiTrangThai(bool batBuoc);
 
-// QUAN TRONG: thay UID_THE_HOP_LE bang UID that doc duoc tren Serial Monitor.
-// Vi du UID  DE AD BE EF  thi ghi "DE AD BE EF".
+// ===== THE RFID HOP LE: quan ly tren APP (khong ghi cung nua) =====
+// May chu gui danh sach the xuong topic cmd/cards (moi dong "UID|Ten chu the"), ESP32 luu vao flash.
+// UID_THE_HOP_LE chi dung tam khi ESP32 CHUA TUNG nhan danh sach tu may chu (lan dau nap firmware).
 const char* UID_THE_HOP_LE = "1D 34 E9 00";
+const int SO_THE_TOI_DA = 20;
+String theUid[SO_THE_TOI_DA];
+String theTen[SO_THE_TOI_DA];
+int soThe = 0;
+bool daNhanDanhSachThe = false;
+Preferences boNho;
 bool baoVeBat = false;
 bool dangBaoDong = false;
 bool coChuyenDong = false;
 unsigned long batBaoVeLuc = 0;
 bool choTuBatBaoVe = false;
-unsigned long lucTatBaoVe = 0;
-const unsigned long THOI_GIAN_TU_BAT_BAO_VE = 15000; // Tu bat lai bao ve sau 15 giay khi quet the de tat
+const unsigned long THOI_GIAN_TU_BAT_BAO_VE = 15000; // Tu bat lai bao ve 15 giay sau khi cua dong
 unsigned long lanDocPIR = 0;
 unsigned long lanBaoDong = 0;
 unsigned long lanQuetThe = 0;
 const unsigned long THOI_GIAN_CHO_BAO_VE = 10000;
 const unsigned long THOI_GIAN_CHONG_NHAY_THE = 1200;
+// The KHONG hop le: lan 1 -> canh bao (bip 2 tieng, vong LED vang); lan 2 -> BAO DONG (coi hu, LED do)
+const int SO_LAN_THE_LA_BAO_DONG = 2;
+const unsigned long THOI_GIAN_DEM_THE_LA = 120000;   // qua 2 phut khong quet the la -> dem lai tu dau
+const unsigned long THOI_GIAN_BO_QUA_CUNG_THE = 3000; // giu nguyen the tren dau doc chi tinh 1 lan
+int soLanTheLa = 0;
+unsigned long lanTheLaCuoi = 0;
+String uidTheLaCuoi = "";
+unsigned long hetBipCanhBao = 0;   // dang phat tieng bip canh bao den thoi diem nay
+unsigned long batDauBip = 0;
+bool bipHopLe = false;             // true: bip ngan 1 tieng (the hop le); false: bip 2 tieng (canh bao)
 const unsigned long THOI_GIAN_CHONG_NHAY_PIR = 250;
 const unsigned long THOI_GIAN_HU_TOI_DA = 30000;
 const unsigned long THOI_GIAN_DEN_SAU_SU_KIEN = 15000; // Giu den 15 giay sau khi quet the/phat hien chuyen dong
@@ -159,8 +196,10 @@ void capNhatDenVong() {
   if (cheDoVongLED == "ON") canBatDen = true;
   else if (cheDoVongLED == "OFF") canBatDen = false;
   if (trongLich != trangThaiHenGioTruoc) { trangThaiHenGioTruoc=trongLich; Serial.printf("[HEN_GIO] %s; lich %s-%s\n",trongLich?"BAT LED":"TAT LED",gioBatLED.c_str(),gioTatLED.c_str()); }
+  bool dangCanhBaoThe = soLanTheLa > 0 && soLanTheLa < SO_LAN_THE_LA_BAO_DONG && millis() - lanTheLaCuoi < 10000;
+  if (dangCanhBaoThe) canBatDen = true;   // canh bao the la: vong LED sang vang 10 giay
   denDangBat = canBatDen;
-  uint32_t mau = dangBaoDong ? ring.Color(255, 0, 0) : ring.Color(255, 210, 120);
+  uint32_t mau = dangBaoDong ? ring.Color(255, 0, 0) : dangCanhBaoThe ? ring.Color(255, 140, 0) : ring.Color(255, 210, 120);
   for (int i = 0; i < RING_LED_COUNT; i++) ring.setPixelColor(i, canBatDen ? mau : 0);
   ring.show();
 }
@@ -207,7 +246,7 @@ void hienThi(float t, float h) {
   oled.drawStr(7, 50, quatDangBat ? "QUAT: BAT" : "QUAT: TAT");
   oled.drawStr(76, 50, cheDoTuDong ? "AUTO" : "MANUAL");
   oled.drawStr(7, 60, baoVeBat ? (dangBaoDong ? "BAO DONG!" : "BAO VE: BAT") : "BAO VE: TAT");
-  oled.drawStr(78, 60, denDangBat ? "LED: BAT" : "LED: TAT");
+  oled.drawStr(78, 60, cuaMo ? "CUA: MO" : "CUA: DONG");
   oled.sendBuffer();
 }
 
@@ -269,6 +308,10 @@ String taoJsonTrangThai() {
   json += "\"scheduleStart\":\"" + gioBatLED + "\",";
   json += "\"scheduleEnd\":\"" + gioTatLED + "\",";
   json += "\"cardMessage\":\"" + thongBaoThe + "\",";
+  json += "\"invalidCardCount\":" + String(millis() - lanTheLaCuoi > THOI_GIAN_DEM_THE_LA ? 0 : soLanTheLa) + ",";
+  json += "\"door\":\"" + trangThaiCua() + "\",";
+  json += "\"doorAngle\":" + String(gocCua) + ",";
+  json += "\"doorAutoCloseSec\":" + String(THOI_GIAN_TU_DONG_CUA / 1000) + ",";
   json += "\"ip\":\"" + WiFi.localIP().toString() + "\"";
   json += "}";
   return json;
@@ -288,6 +331,8 @@ bool xuLyLenhDieuKhien(const String& body) {
   if (body.indexOf("\"ringMode\":\"AUTO\"") >= 0) cheDoVongLED = "AUTO";
   else if (body.indexOf("\"ringMode\":\"ON\"") >= 0) { cheDoVongLED = "ON"; denSuKienLuc = millis(); }
   else if (body.indexOf("\"ringMode\":\"OFF\"") >= 0) cheDoVongLED = "OFF";
+  if (body.indexOf("\"door\":\"OPEN\"") >= 0) moCua("app");
+  else if (body.indexOf("\"door\":\"CLOSE\"") >= 0) dongCua("app");
   if (body.indexOf("\"mode\":\"AUTO\"") >= 0) {
     cheDoTuDong = true;
     if (!camBienLoi) {
@@ -309,6 +354,91 @@ bool xuLyLenhDieuKhien(const String& body) {
   return true;
 }
 
+
+// =====================================================================
+// CUA GARA (servo SG90)
+// =====================================================================
+// SG90: xung 500 us = 0 do ... 2400 us = 180 do, chu ky 20 ms (50 Hz), PWM 14 bit
+void ghiGocServo(int goc) {
+  uint32_t xungUs = map(goc, 0, 180, 500, 2400);
+  ledcWrite(SERVO_PIN, xungUs * 16384UL / 20000UL);
+}
+
+// Mo cua: dong thoi bat den; neu dang bao ve thi tam tat (chu nha dang vao),
+// bao ve tu bat lai sau khi cua dong (xem xuLyAnNinh)
+void moCua(const String& nguon) {
+  if (cuaMo) return;
+  cuaMo = true;
+  gocCuaMucTieu = GOC_CUA_MO;
+  lucMoCua = millis();
+  ghiNhanSuKienDen();
+  guiSuKien("CUA", "Mo cua gara (" + nguon + ")");
+  if (baoVeBat) {
+    baoVeBat = false;
+    tatBaoDong();
+    choTuBatBaoVe = true;
+    guiSuKien("AN_NINH", "Tam tat bao ve khi mo cua; tu bat lai sau khi cua dong");
+  }
+  canGuiTrangThaiNgay = true;
+}
+
+void dongCua(const String& nguon) {
+  if (!cuaMo) return;
+  cuaMo = false;
+  gocCuaMucTieu = GOC_CUA_DONG;
+  lucDongCua = millis();
+  guiSuKien("CUA", "Dong cua gara (" + nguon + ")");
+  canGuiTrangThaiNgay = true;
+}
+
+// OPEN / CLOSED khi da quay xong; OPENING / CLOSING khi servo dang quay
+String trangThaiCua() {
+  if (gocCua == gocCuaMucTieu) return cuaMo ? "OPEN" : "CLOSED";
+  return cuaMo ? "OPENING" : "CLOSING";
+}
+
+// Goi lien tuc trong loop(): quay servo tu tu 2 do / 15 ms (~0,7 giay cho 90 do)
+// de do giat va do sut ap; tu dong cua khi mo qua lau.
+void capNhatCua() {
+  static unsigned long lanBuoc = 0;
+  if (gocCua != gocCuaMucTieu && millis() - lanBuoc >= 15) {
+    lanBuoc = millis();
+    if (gocCuaMucTieu > gocCua) gocCua += min(2, gocCuaMucTieu - gocCua);
+    else gocCua -= min(2, gocCua - gocCuaMucTieu);
+    ghiGocServo(gocCua);
+    if (gocCua == gocCuaMucTieu) canGuiTrangThaiNgay = true;   // bao app: da mo/dong xong
+  }
+  if (cuaMo && THOI_GIAN_TU_DONG_CUA > 0 && gocCua == GOC_CUA_MO && millis() - lucMoCua >= THOI_GIAN_TU_DONG_CUA) {
+    dongCua("tu dong sau " + String(THOI_GIAN_TU_DONG_CUA / 1000) + " giay");
+  }
+}
+
+// ---------------- Danh sach the hop le ----------------
+// Doc chuoi "UID|Ten\nUID|Ten..." ("-" = khong co the nao)
+void napDanhSachThe(const String& ds) {
+  soThe = 0;
+  int batDau = 0;
+  while (batDau < (int)ds.length() && soThe < SO_THE_TOI_DA) {
+    int ketThuc = ds.indexOf('\n', batDau);
+    if (ketThuc < 0) ketThuc = ds.length();
+    String dong = ds.substring(batDau, ketThuc);
+    dong.trim();
+    int vach = dong.indexOf('|');
+    if (vach > 0) {
+      theUid[soThe] = dong.substring(0, vach);
+      theTen[soThe] = dong.substring(vach + 1);
+      soThe++;
+    }
+    batDau = ketThuc + 1;
+  }
+}
+
+// Vi tri the trong danh sach; -2 = the tam (chua co danh sach); -1 = khong hop le
+int timThe(const String& uid) {
+  for (int i = 0; i < soThe; i++) if (theUid[i] == uid) return i;
+  if (!daNhanDanhSachThe && uid == UID_THE_HOP_LE) return -2;
+  return -1;
+}
 
 String uidTheDangQuet() {
   String uid = "";
@@ -332,9 +462,23 @@ void tatBaoDong() {
   tatCoi();
 }
 
+// Phat tieng bip ngan: the hop le = 1 tieng cao; canh bao the la = 2 tieng
+void batDauTiengBip(bool hopLe) {
+  bipHopLe = hopLe;
+  batDauBip = millis();
+  hetBipCanhBao = millis() + (hopLe ? 150 : 650);
+}
+
 void capNhatCoiHuy() {
   if (!dangBaoDong || millis() - lanBaoDong >= THOI_GIAN_HU_TOI_DA) {
-    tatCoi();
+    if (millis() < hetBipCanhBao) {
+      unsigned long t = millis() - batDauBip;
+      if (bipHopLe) ledcWriteTone(BUZZER_PIN, 2700);                   // bip 150 ms
+      else if (t < 250 || (t >= 400 && t < 650)) ledcWriteTone(BUZZER_PIN, 1800);  // bip - nghi - bip
+      else ledcWriteTone(BUZZER_PIN, 0);
+    } else {
+      tatCoi();
+    }
     return;
   }
 
@@ -358,32 +502,69 @@ void xuLyTheNFC() {
   Serial.print("[RFID] UID: "); Serial.println(uid);
   if (millis() - lanQuetThe > THOI_GIAN_CHONG_NHAY_THE) {
     lanQuetThe = millis();
-    if (String(UID_THE_HOP_LE) == uid) {
+    int viTriThe = timThe(uid);
+    if (viTriThe != -1) {
+      String ten = viTriThe >= 0 ? theTen[viTriThe] : String("Quan tri");
+      // THE HOP LE: moi vao. Tat bao dong (neu dang hu), xoa bo dem the la,
+      // cua dong -> mo cua (tam tat bao ve) ; cua dang mo -> dong cua
       ghiNhanSuKienDen();
-      baoVeBat = !baoVeBat;
-      if (baoVeBat) {
-        thongBaoThe = "THE HOP LE - BAO VE BAT"; hetThongBaoThe = millis() + 5000;
-        batBaoVeLuc = millis();
+      batDauTiengBip(true);
+      soLanTheLa = 0;
+      uidTheLaCuoi = "";
+      if (dangBaoDong) {
         tatBaoDong();
-        guiSuKien("RFID", "The hop le " + uid + " - DA BAT BAO VE");
-      } else {
-        thongBaoThe = "THE HOP LE - TAT 15S"; hetThongBaoThe = millis() + 5000;
-        tatBaoDong();
-        choTuBatBaoVe = true;
-        lucTatBaoVe = millis();
-        guiSuKien("RFID", "The hop le " + uid + " - DA TAT BAO VE, tu bat lai sau 15 giay");
+        guiSuKien("AN_NINH", ten + " (the " + uid + ") da TAT BAO DONG", uid);
       }
+      guiSuKien("RFID", ten + " (the " + uid + ") - MOI VAO", uid);
+      if (!cuaMo) {
+        moCua(ten);
+        thongBaoThe = "XIN CHAO " + ten;
+      } else {
+        dongCua(ten);
+        thongBaoThe = ten + " - DONG CUA";
+      }
+      hetThongBaoThe = millis() + 5000;
+    } else if (uid == uidTheLaCuoi && millis() - lanTheLaCuoi < THOI_GIAN_BO_QUA_CUNG_THE) {
+      // Cung mot the la van dang de tren dau doc -> khong tinh them lan quet
+      lanTheLaCuoi = millis();
     } else {
-      thongBaoThe = "THE KHONG HOP LE"; hetThongBaoThe = millis() + 5000;
-      guiSuKien("RFID", "The KHONG hop le " + uid);
+      // THE KHONG HOP LE: lan 1 canh bao, lan 2 bao dong
+      if (millis() - lanTheLaCuoi > THOI_GIAN_DEM_THE_LA) soLanTheLa = 0;
+      soLanTheLa++;
+      lanTheLaCuoi = millis();
+      uidTheLaCuoi = uid;
+      ghiNhanSuKienDen();
+      if (soLanTheLa < SO_LAN_THE_LA_BAO_DONG) {
+        batDauTiengBip(false);
+        thongBaoThe = "THE LA - CANH BAO " + String(soLanTheLa) + "/" + String(SO_LAN_THE_LA_BAO_DONG);
+        guiSuKien("CANH_BAO", "The KHONG hop le " + uid + " - canh bao lan " + String(soLanTheLa) +
+                  ", quet them se BAO DONG", uid);
+      } else if (!dangBaoDong) {
+        dangBaoDong = true;
+        lanBaoDong = millis();
+        thongBaoThe = "THE LA - BAO DONG!";
+        guiSuKien("BAO_DONG", "Quet the KHONG hop le " + uid + " lan " + String(soLanTheLa) + " - BAO DONG!", uid);
+      }
+      hetThongBaoThe = millis() + 5000;
     }
   }
   hienThi(nhietDo, doAm);
   oled.setDrawColor(0); oled.drawBox(2, 39, 124, 23); oled.setDrawColor(1);
   oled.drawRFrame(2, 39, 124, 23, 3); oled.setFont(u8g2_font_5x8_tf);
-  if (uid == String(UID_THE_HOP_LE)) oled.drawStr(7, 49, "THE HOP LE - DA CAP NHAT");
-  else oled.drawStr(7, 49, "THE KHONG HOP LE");
-  oled.drawStr(7, 58, "Xem trang thai tren app"); oled.sendBuffer();
+  int viTri = timThe(uid);
+  if (viTri != -1) {
+    oled.drawStr(7, 47, "THE HOP LE - XIN CHAO");
+    oled.setFont(u8g2_font_unifont_t_vietnamese2);
+    oled.drawUTF8(7, 61, (viTri >= 0 ? theTen[viTri] : String("Quan tri")).substring(0, 30).c_str());
+    oled.setFont(u8g2_font_5x8_tf);
+  } else if (dangBaoDong) {
+    oled.drawStr(7, 49, "THE LA - BAO DONG!");
+    oled.drawStr(7, 58, "Dung the hop le de tat");
+  } else {
+    oled.drawStr(7, 49, ("THE LA - CANH BAO " + String(soLanTheLa) + "/" + String(SO_LAN_THE_LA_BAO_DONG)).c_str());
+    oled.drawStr(7, 58, "Quet them se bao dong!");
+  }
+  oled.sendBuffer();
   rfid.PICC_HaltA();
   rfid.PCD_StopCrypto1();
   canGuiTrangThaiNgay = true;
@@ -392,15 +573,15 @@ void xuLyTheNFC() {
 void xuLyAnNinh() {
   xuLyTheNFC();
 
-  // Neu vua quet the de tat bao ve, tu bat lai sau 15 giay.
-  if (choTuBatBaoVe && millis() - lucTatBaoVe >= THOI_GIAN_TU_BAT_BAO_VE) {
+  // Bao ve bi tam tat khi mo cua -> tu bat lai 15 giay sau khi cua da dong han.
+  if (choTuBatBaoVe && !cuaMo && gocCua == GOC_CUA_DONG && millis() - lucDongCua >= THOI_GIAN_TU_BAT_BAO_VE) {
     choTuBatBaoVe = false;
     baoVeBat = true;
     batBaoVeLuc = millis();
     tatBaoDong();
     thongBaoThe = "TU DONG BAT BAO VE";
     hetThongBaoThe = millis() + 5000;
-    guiSuKien("AN_NINH", "Tu dong BAT LAI BAO VE sau 15 giay");
+    guiSuKien("AN_NINH", "Tu dong BAT LAI BAO VE sau khi dong cua");
     canGuiTrangThaiNgay = true;
   }
 
@@ -432,6 +613,7 @@ bool xuLyLenhAnNinh(const String& body) {
   } else if (body.indexOf("\"armed\":false") >= 0) {
     choTuBatBaoVe = false;
     baoVeBat = false; tatBaoDong();
+    soLanTheLa = 0; uidTheLaCuoi = "";   // tat coi tu app -> dem lai the la tu dau
     guiSuKien("AN_NINH", "Tat bao ve / tat coi tu xa");
   } else {
     return false;
@@ -445,11 +627,12 @@ bool xuLyLenhAnNinh(const String& body) {
 // =====================================================================
 
 // Gui mot su kien (khong retain) de app ghi vao nhat ky
-void guiSuKien(const char* loai, const String& noiDung) {
+void guiSuKien(const char* loai, const String& noiDung, const String& uid) {
   Serial.printf("[%s] %s\n", loai, noiDung.c_str());
-  hangDoiSuKienBackend(loai, noiDung);   // luu lich su tren Vercel (gui trong loop)
+  hangDoiSuKienBackend(loai, noiDung, uid);   // luu lich su tren Vercel (gui trong loop)
   if (!mqtt.connected()) return;
-  String json = "{\"type\":\"" + String(loai) + "\",\"msg\":\"" + noiDung + "\",\"uptime\":" + String(millis() / 1000) + "}";
+  String json = "{\"type\":\"" + String(loai) + "\",\"msg\":\"" + chuoiJsonAnToan(noiDung) + "\"" +
+                (uid.length() ? ",\"uid\":\"" + uid + "\"" : String("")) + ",\"uptime\":" + String(millis() / 1000) + "}";
   mqtt.publish(TOPIC_EVENT, json.c_str(), false);
 }
 
@@ -469,6 +652,15 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   for (unsigned int i = 0; i < length; i++) body += (char)payload[i];
   body.trim();
   Serial.printf("[MQTT] Nhan %s: %s\n", topic, body.c_str());
+
+  // Danh sach the hop le tu may chu -> nap vao bo nho + luu flash
+  if (strcmp(topic, TOPIC_CMD_CARDS) == 0) {
+    napDanhSachThe(body == "-" ? String("") : body);
+    daNhanDanhSachThe = true;
+    boNho.putString("the", body);
+    guiSuKien("HE_THONG", "Da cap nhat danh sach the: " + String(soThe) + " the hop le");
+    return;
+  }
 
   bool ok = false;
   if (strcmp(topic, TOPIC_CMD_CONTROL) == 0) ok = xuLyLenhDieuKhien(body);
@@ -493,6 +685,7 @@ void ketNoiMQTT() {
   mqtt.publish(TOPIC_STATUS, "online", true);
   mqtt.subscribe(TOPIC_CMD_CONTROL, 1);   // QoS 1: lenh duoc dam bao toi it nhat 1 lan
   mqtt.subscribe(TOPIC_CMD_SECURITY, 1);
+  mqtt.subscribe(TOPIC_CMD_CARDS, 1);     // danh sach the (retain: nhan ngay khi ket noi)
   guiSuKien("HE_THONG", "ESP32 da ket noi broker");
   guiTrangThai(true);
 }
@@ -563,10 +756,11 @@ String chuoiJsonAnToan(const String& v) {   // thoat dau " va \ trong chuoi JSON
   return r;
 }
 
-void hangDoiSuKienBackend(const char* loai, const String& noiDung) {
+void hangDoiSuKienBackend(const char* loai, const String& noiDung, const String& uid) {
   if (!BACKEND_URL[0]) return;
   if (soSuKienCho >= SO_SU_KIEN_TOI_DA) return;   // day hang doi -> bo qua (van co tren MQTT)
-  hangDoiSuKien[soSuKienCho++] = "{\"type\":\"" + String(loai) + "\",\"msg\":\"" + chuoiJsonAnToan(noiDung) + "\"}";
+  hangDoiSuKien[soSuKienCho++] = "{\"type\":\"" + String(loai) + "\",\"msg\":\"" + chuoiJsonAnToan(noiDung) + "\"" +
+                                 (uid.length() ? ",\"uid\":\"" + uid + "\"" : String("")) + "}";
 }
 
 // POST JSON len BACKEND_URL + duongDan. Tra ve ma HTTP (200 = thanh cong, <0 = loi mang)
@@ -600,7 +794,7 @@ void guiBackendKhiCan() {
     return;
   }
   // Trang thai quan trong doi (quat, che do, bao ve, bao dong, LED) -> gui ngay
-  String khoa = String(quatDangBat) + cheDoTuDong + baoVeBat + dangBaoDong + cheDoVongLED;
+  String khoa = String(quatDangBat) + cheDoTuDong + baoVeBat + dangBaoDong + cheDoVongLED + trangThaiCua();
   bool doi = khoa != khoaQuanTrongTruoc;
   if (doi || lanGuiTrangThai == 0 || millis() - lanGuiTrangThai >= CHU_KY_GUI_BACKEND) {
     lanThuGanNhat = millis();
@@ -633,6 +827,14 @@ void kiemTraNutResetWiFi() {
 void setup() {
   Serial.begin(115200);
   pinMode(NUT_RESET_WIFI, INPUT_PULLUP);
+  // Danh sach the da luu tu lan truoc (mat mang van nhan dung the)
+  boNho.begin("garage", false);
+  String dsThe = boNho.getString("the", "");
+  if (dsThe.length()) {
+    napDanhSachThe(dsThe == "-" ? String("") : dsThe);
+    daNhanDanhSachThe = true;
+  }
+  Serial.printf("[RFID] %d the hop le trong bo nho%s\n", soThe, daNhanDanhSachThe ? "" : " (chua dong bo, dung the tam)");
   pinMode(LED_DO, OUTPUT);
   pinMode(LED_XANH, OUTPUT);
   pinMode(RELAY_PIN, OUTPUT);
@@ -649,10 +851,15 @@ void setup() {
   digitalWrite(BUZZER_PIN, LOW);
   // Arduino-ESP32 Core 3.x: gan PWM cho buzzer thu dong GPIO14.
   // Dung ledcWriteTone(GPIO, 0) de tat tieng.
-  if (!ledcAttach(BUZZER_PIN, 2000, 8)) {
+  if (!ledcAttachChannel(BUZZER_PIN, 2000, 8, KENH_PWM_COI)) {
     Serial.println("LOI: Khong the gan PWM cho buzzer GPIO14");
   }
   ledcWriteTone(BUZZER_PIN, 0);
+  // Servo cua gara: 50 Hz, 14 bit, khoi dong o vi tri DONG
+  if (!ledcAttachChannel(SERVO_PIN, 50, 14, KENH_PWM_SERVO)) {
+    Serial.println("LOI: Khong the gan PWM cho servo GPIO15");
+  }
+  ghiGocServo(GOC_CUA_DONG);
   pinMode(LIGHT_SENSOR_PIN, INPUT);
   ring.begin();
   ring.setBrightness(45); // giam do sang va dong dien
@@ -660,7 +867,7 @@ void setup() {
   ring.show();
   SPI.begin(18, 19, 23, RFID_SS_PIN); // SCK, MISO, MOSI, SS
   rfid.PCD_Init();
-  Serial.println("RC522 da khoi dong. Quet the de xem UID; them UID vao UID_THE_HOP_LE roi nap lai.");
+  Serial.println("RC522 da khoi dong. Them/duyet the tren app (Tab The).");
   oled.clearBuffer();
   oled.drawRFrame(0, 0, 128, 64, 5);
   oled.setFont(u8g2_font_6x10_tf);
@@ -675,7 +882,7 @@ void setup() {
   // Cau hinh MQTT
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(mqttCallback);
-  mqtt.setBufferSize(1024);   // QUAN TRONG: mac dinh 256 byte, JSON trang thai dai ~500 byte
+  mqtt.setBufferSize(2048);   // QUAN TRONG: mac dinh 256 byte, JSON trang thai dai ~500 byte
   mqtt.setKeepAlive(15);      // broker biet ESP32 mat ket noi sau ~22 giay -> gui LWT "offline"
   mqtt.setSocketTimeout(3);   // khong treo qua 3 giay khi broker khong tra loi
 #if MQTT_DUNG_TLS
@@ -723,6 +930,7 @@ void loop() {
   duyTriKetNoi();          // Wi-Fi + MQTT, tu ket noi lai
   guiBackendKhiCan();      // luu lich su len Vercel (HTTPS)
   xuLyAnNinh();
+  capNhatCua();            // quay servo cua gara, tu dong cua
   static unsigned long lanCapNhatDen = 0;
   if (millis() - lanCapNhatDen >= 250) { lanCapNhatDen = millis(); capNhatDenVong(); }
   if (millis() - lanDocCuoi >= CHU_KY_DOC) {

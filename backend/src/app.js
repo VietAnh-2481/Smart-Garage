@@ -31,6 +31,7 @@ app.get('/api/v1/health', async (req, res) => {
 app.use('/api/v1/auth', require('./routes/auth'));
 app.use('/api/v1/devices', require('./routes/devices'));
 app.use('/api/v1/ingest', require('./routes/ingest'));
+app.use('/api/v1/cards', require('./routes/cards'));
 app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'API không tồn tại' }));
 
 // JSON sai cú pháp / lỗi khác
