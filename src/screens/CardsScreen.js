@@ -9,7 +9,7 @@
 // =====================================================================
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, Text, TextInput, View } from 'react-native';
-import { Button, Card, Row, Tag, styles } from '../components/ui';
+import { Button, Card, Hint, Row, Tag, styles } from '../components/ui';
 import { colors } from '../theme';
 
 const STATUS_TEXT = { pending: 'CHỜ DUYỆT', active: 'HỢP LỆ', disabled: 'ĐÃ KHOÁ' };
@@ -34,7 +34,7 @@ export default function CardsScreen({ device }) {
   if (device.mode !== 'backend') {
     return (
       <Card title="💳 Thẻ ra vào">
-        <Text style={styles.muted}>Quản lý thẻ cần đăng nhập ở chế độ ☁️ Cloud (tab Cài đặt).</Text>
+        <Hint>Chỉ có ở chế độ ☁️ Cloud.</Hint>
       </Card>
     );
   }
@@ -111,7 +111,7 @@ function CardsCloud({ device }) {
 
       <Card title={admin ? '💳 Tất cả thẻ' : '💳 Thẻ của tôi'} right={<Text style={styles.sub}>{(admin ? others : cards).length} thẻ</Text>}>
         {(admin ? others : cards).length === 0 ? (
-          <Text style={styles.muted}>{admin ? 'Chưa có thẻ nào.' : 'Bạn chưa có thẻ. Đăng ký ở mục bên dưới.'}</Text>
+          <Hint>{admin ? 'Chưa có thẻ nào.' : 'Bạn chưa có thẻ.'}</Hint>
         ) : (
           (admin ? others : cards).map((c) => (
             <View key={c.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
@@ -143,12 +143,14 @@ function CardsCloud({ device }) {
             </View>
           ))
         )}
-        {admin ? (
-          <View style={{ marginTop: 12 }}>
-            <Button title="🔄 Gửi lại danh sách thẻ xuống ESP32" onPress={() => act(() => api('/cards/sync', { method: 'POST' }).then((r) => ({ message: `Đã gửi ${r.count} thẻ xuống ESP32` })), '')} />
-          </View>
-        ) : null}
       </Card>
+
+      {admin ? (
+        <Card title="🛠 Đồng bộ thiết bị" collapsible defaultOpen={false}>
+          <Hint style={{ marginBottom: 10 }}>Danh sách thẻ tự gửi xuống ESP32 qua MQTT (topic cmd/cards, retain) mỗi khi thay đổi. Chỉ bấm khi ESP32 không nhận thẻ mới.</Hint>
+          <Button title="🔄 Gửi lại danh sách thẻ xuống ESP32" onPress={() => act(() => api('/cards/sync', { method: 'POST' }).then((r) => ({ message: `Đã gửi ${r.count} thẻ xuống ESP32` })), '')} />
+        </Card>
+      ) : null}
 
       <RegisterCard admin={admin} unknown={unknown} users={users} me={device.user?.username} act={act} api={api} onRefresh={load} />
     </View>
@@ -159,7 +161,7 @@ function AccessLog({ access, admin, onRefresh }) {
   return (
     <Card title="🚗 Lịch sử ra vào" right={<Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>}>
       {access.length === 0 ? (
-        <Text style={styles.muted}>Chưa có lượt quẹt thẻ nào.</Text>
+        <Hint>Chưa có lượt ra vào.</Hint>
       ) : (
         access.map((e) => {
           // Lượt quẹt hợp lệ nhưng thẻ đã bị xoá sau đó -> không còn biết chủ thẻ
@@ -199,10 +201,7 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
 
   return (
     <Card title={admin ? '➕ Thêm thẻ' : '➕ Đăng ký thẻ của tôi'}>
-      <Text style={[styles.muted, { marginBottom: 10 }]}>
-        1. Quẹt thẻ mới lên đầu đọc 1 lần (máy sẽ bíp cảnh báo vì thẻ chưa đăng ký).{'\n'}
-        2. Thẻ hiện ở danh sách bên dưới → {admin ? 'chọn chủ thẻ rồi bấm "Thêm".' : 'bấm "Đây là thẻ của tôi" và chờ duyệt.'}
-      </Text>
+      <Hint style={{ marginBottom: 10 }}>Quẹt thẻ mới 1 lần, rồi chọn thẻ ở danh sách bên dưới.</Hint>
 
       <Field label="Tên gợi nhớ cho thẻ (không bắt buộc)" value={label} onChangeText={setLabel} placeholder="VD: Thẻ xe máy, Móc khoá xanh" />
 
@@ -226,7 +225,7 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
         <Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>
       </View>
       {unknown.length === 0 ? (
-        <Text style={[styles.muted, { marginVertical: 8 }]}>Chưa có. Quẹt thẻ mới rồi bấm "Tải lại".</Text>
+        <Hint style={{ marginVertical: 8 }}>Chưa có thẻ nào. Quẹt thẻ rồi bấm "Tải lại".</Hint>
       ) : (
         unknown.map((u) => (
           <Row key={u.uid} label={u.uid} sub={`Quét ${u.scans} lần · gần nhất ${u.lastSeen}`}

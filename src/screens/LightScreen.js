@@ -1,7 +1,7 @@
 // Tab "Đèn": vòng LED AUTO/ON/OFF và hẹn giờ
 import React, { useEffect, useState } from 'react';
 import { Alert, Text, TextInput, View } from 'react-native';
-import { Button, Card, Row, Segmented, Tag, styles } from '../components/ui';
+import { Button, Card, Hint, isAdmin, Row, Segmented, Tag, styles } from '../components/ui';
 import { colors } from '../theme';
 import { validateSchedule } from '../services/validators';
 
@@ -41,7 +41,7 @@ export default function LightScreen({ device }) {
     if (ok) setEdited(false);
   };
 
-  if (!s) return <Card title="Chưa có dữ liệu"><Text style={styles.muted}>Hãy kết nối ESP32 ở tab Cài đặt.</Text></Card>;
+  if (!s) return <Card title="Chưa có dữ liệu"><Hint>Đang chờ thiết bị...</Hint></Card>;
 
   return (
     <View>
@@ -56,16 +56,16 @@ export default function LightScreen({ device }) {
             { label: 'TẮT', value: 'OFF' },
           ]}
         />
-        <Text style={styles.muted}>
-          AUTO: sáng khi trời tối, khi quét thẻ hoặc có chuyển động (giữ 15 giây). Khi lịch hẹn giờ đang bật, lịch được ưu tiên.
-        </Text>
-        <Row label="Cảm biến ánh sáng" sub={'Tín hiệu DO = ' + s.lightRaw} right={<Tag text={s.dark ? 'TRỜI TỐI' : 'ĐỦ SÁNG'} on={s.dark} />} />
+        <Hint>AUTO: tự sáng khi trời tối hoặc có người ra vào.</Hint>
+        {isAdmin(device) ? (
+          <Row label="Cảm biến ánh sáng" sub={'DO GPIO 34 = ' + s.lightRaw} right={<Tag text={s.dark ? 'TRỜI TỐI' : 'ĐỦ SÁNG'} on={s.dark} />} />
+        ) : null}
       </Card>
 
       <Card title="⏰ Hẹn giờ" right={<Tag text={s.scheduleEnabled ? 'ĐANG BẬT' : 'ĐANG TẮT'} on={s.scheduleEnabled} />}>
-        <Text style={[styles.muted, { marginBottom: 10 }]}>
-          {s.scheduleEnabled ? `Đèn sáng từ ${s.scheduleStart} đến ${s.scheduleEnd} (giờ Internet trên ESP32).` : 'Lịch đang tắt — AUTO dùng cảm biến ánh sáng.'}
-        </Text>
+        <Hint style={{ marginBottom: 10 }}>
+          {s.scheduleEnabled ? `Đèn sáng từ ${s.scheduleStart} đến ${s.scheduleEnd}.` : 'Đặt giờ bật/tắt đèn mỗi ngày.'}
+        </Hint>
         <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
           <TimeBox label="Bật lúc" value={start} onChange={(v) => { setEdited(true); setStart(v); }} />
           <TimeBox label="Tắt lúc" value={end} onChange={(v) => { setEdited(true); setEnd(v); }} />

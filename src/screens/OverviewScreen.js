@@ -1,7 +1,7 @@
 // Tab "Tổng quan": cửa gara, số liệu chính, biểu đồ nhiệt độ
 import React from 'react';
 import { Text, View } from 'react-native';
-import { Card, Metric, Row, Tag, styles } from '../components/ui';
+import { Card, Hint, isAdmin, Metric, Row, Tag, styles } from '../components/ui';
 import MiniChart from '../components/MiniChart';
 import DoorCard from '../components/DoorCard';
 import { colors } from '../theme';
@@ -11,13 +11,13 @@ export default function OverviewScreen({ device }) {
   if (!s) {
     return (
       <Card title="Chưa có dữ liệu">
-        <Text style={styles.muted}>
+        <Hint>
           {!device.configured
-            ? 'Vào tab ⚙️ Cài đặt để chọn chế độ kết nối và đăng nhập.'
+            ? 'Vào ⚙️ Cài đặt để kết nối.'
             : device.brokerOnline
-            ? 'Đã kết nối, đang chờ ESP32 gửi trạng thái...'
-            : 'Đang kết nối ' + device.endpointLabel + '... ' + (device.conn.detail || '')}
-        </Text>
+            ? 'Đang chờ thiết bị gửi dữ liệu...'
+            : 'Đang kết nối...'}
+        </Hint>
       </Card>
     );
   }
@@ -32,8 +32,8 @@ export default function OverviewScreen({ device }) {
   return (
     <View>
       {device.user?.role === 'admin' && device.pendingCount > 0 ? (
-        <Card title={`📥 ${device.pendingCount} yêu cầu đăng ký đang chờ duyệt`}>
-          <Text style={styles.muted}>Vào tab ⚙️ Cài đặt → Yêu cầu đăng ký để duyệt hoặc từ chối.</Text>
+        <Card title={`📥 ${device.pendingCount} yêu cầu đăng ký chờ duyệt`}>
+          <Hint>Xem ở ⚙️ Cài đặt.</Hint>
         </Card>
       ) : null}
       <DoorCard device={device} />
@@ -49,7 +49,8 @@ export default function OverviewScreen({ device }) {
         />
       </View>
 
-      <Card title="Kết nối">
+      {isAdmin(device) ? (
+      <Card title="🔌 Kết nối" collapsible defaultOpen={false}>
         {device.mode === 'backend' ? (
           <Row label="Máy chủ (Vercel)" sub={device.endpointLabel} right={<Tag text={device.apiOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.apiOnline} danger={!device.apiOnline} />} />
         ) : null}
@@ -57,19 +58,23 @@ export default function OverviewScreen({ device }) {
         <Row label="ESP32" sub={'IP ' + (s.ip || '--')} right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
         {device.lastUpdate ? <Text style={styles.sub}>Bản tin gần nhất: {new Date(device.lastUpdate).toLocaleTimeString('vi-VN')}</Text> : null}
       </Card>
+      ) : null}
 
-      <Card title="Lịch sử nhiệt độ" right={<Text style={styles.sub}>{device.history.length} điểm · 2 giây/lần</Text>}>
+      <Card title="🌡 Nhiệt độ gần đây" right={<Tag text="TRỰC TIẾP" />}>
         <MiniChart data={device.history} />
       </Card>
 
-      <Card title="Thiết bị trong hệ thống">
+      {isAdmin(device) ? (
+      <Card title="🧩 Thiết bị & chân GPIO" collapsible defaultOpen={false}>
         <Row label="Cảm biến DHT11" sub="GPIO 4" right={<Tag text={s.sensorError ? 'LỖI' : 'ONLINE'} on={!s.sensorError} danger={s.sensorError} />} />
         <Row label="Relay quạt" sub="GPIO 26" right={<Tag text={s.fan ? 'ON' : 'OFF'} on={s.fan} />} />
         <Row label="Vòng LED 12 bóng" sub={'GPIO 13 · ' + s.ringMode} right={<Tag text={s.ringOn ? 'SÁNG' : 'TẮT'} on={s.ringOn} />} />
         <Row label="Cảm biến ánh sáng" sub={'DO GPIO 34 = ' + s.lightRaw} right={<Tag text={s.dark ? 'TRỜI TỐI' : 'ĐỦ SÁNG'} on={s.dark} />} />
         <Row label="Cảm biến PIR" sub="GPIO 32" right={<Tag text={s.motion ? 'CHUYỂN ĐỘNG' : 'BÌNH THƯỜNG'} on={s.motion} />} />
         <Row label="Còi báo động" sub="GPIO 14" right={<Tag text={s.alarm ? 'ĐANG KÊU' : 'TẮT'} on={s.alarm} danger={s.alarm} />} />
+        <Row label="Servo cửa gara" sub={'GPIO 15 · góc ' + (s.doorAngle ?? '--') + '°'} right={<Tag text={s.door || '--'} on={s.door === 'CLOSED'} />} />
       </Card>
+      ) : null}
     </View>
   );
 }

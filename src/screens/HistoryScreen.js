@@ -1,7 +1,7 @@
 // Tab "Lịch sử" (chỉ chế độ Qua Backend): thống kê 24h, biểu đồ, sự kiện, lệnh — đọc từ database backend
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
-import { Button, Card, Segmented, Tag, styles } from '../components/ui';
+import { Button, Card, Hint, isAdmin, Segmented, Tag, styles } from '../components/ui';
 import MiniChart from '../components/MiniChart';
 import { colors } from '../theme';
 
@@ -37,18 +37,18 @@ export default function HistoryScreen({ device }) {
   if (device.mode !== 'backend') {
     return (
       <Card title="Lịch sử">
-        <Text style={styles.muted}>Lịch sử được lưu trong database của backend. Chuyển sang chế độ "Qua Backend" ở tab ⚙️ Cài đặt để xem.</Text>
+        <Hint>Chỉ có ở chế độ ☁️ Cloud.</Hint>
       </Card>
     );
   }
   if (!device.configured) {
-    return <Card title="Lịch sử"><Text style={styles.muted}>Đăng nhập backend ở tab ⚙️ Cài đặt.</Text></Card>;
+    return <Card title="Lịch sử"><Hint>Hãy đăng nhập.</Hint></Card>;
   }
 
   const s = data.stats;
   return (
     <View>
-      <Card title="Thống kê 24 giờ" right={loading ? <ActivityIndicator color={colors.cyan} /> : null}>
+      <Card title="📈 24 giờ qua" right={loading ? <ActivityIndicator color={colors.cyan} /> : null}>
         {s && s.n ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
             <Stat label="TB nhiệt độ" value={`${s.avgTemp}°C`} />
@@ -62,17 +62,17 @@ export default function HistoryScreen({ device }) {
         {error ? <Text style={{ color: colors.red, fontSize: 12, marginTop: 8 }}>{error}</Text> : null}
       </Card>
 
-      <Card title="Nhiệt độ (database, ~10 giây/điểm)">
+      <Card title="🌡 Nhiệt độ">
         <MiniChart data={data.telemetry.map((r) => ({ t: r.temp, h: r.hum }))} />
       </Card>
 
-      <Card title="Nhật ký">
+      <Card title="📋 Nhật ký">
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
             { label: 'Sự kiện', value: 'events' },
-            { label: 'Lệnh', value: 'commands' },
+            { label: 'Lệnh điều khiển', value: 'commands' },
           ]}
         />
         {tab === 'events'
@@ -80,13 +80,32 @@ export default function HistoryScreen({ device }) {
               <Line key={'e' + e.id} time={e.ts} tag={e.type} danger={e.type === 'BAO_DONG' || e.type === 'LOI' || e.type === 'CANH_BAO'} text={e.msg} />
             ))
           : data.commands.map((c) => (
-              <Line key={'c' + c.id} time={c.ts} tag={c.status} danger={c.status !== 'sent'} text={`${c.username}: ${c.payload}${c.error ? ' — ' + c.error : ''}`} />
+              <Line key={'c' + c.id} time={c.ts} tag={c.status === 'sent' ? 'ĐÃ GỬI' : 'LỖI'} danger={c.status !== 'sent'}
+                text={isAdmin(device) ? `${c.username}: ${c.payload}${c.error ? ' — ' + c.error : ''}` : `${c.username}: ${describeCommand(c.payload)}`} />
             ))}
         <View style={{ height: 10 }} />
         <Button title="Tải lại" onPress={load} loading={loading} />
       </Card>
     </View>
   );
+}
+
+// Lệnh JSON -> câu dễ hiểu cho người dùng (admin vẫn xem JSON gốc)
+function describeCommand(payload) {
+  try {
+    const p = JSON.parse(payload);
+    const parts = [];
+    if ('fan' in p) parts.push(p.fan ? 'bật quạt' : 'tắt quạt');
+    if ('mode' in p) parts.push('quạt ' + p.mode);
+    if ('ringMode' in p) parts.push('đèn ' + ({ AUTO: 'tự động', ON: 'bật', OFF: 'tắt' }[p.ringMode] || p.ringMode));
+    if ('scheduleStart' in p) parts.push(`hẹn giờ đèn ${p.scheduleStart}–${p.scheduleEnd}`);
+    else if ('scheduleEnabled' in p) parts.push(p.scheduleEnabled ? 'bật lịch đèn' : 'tắt lịch đèn');
+    if ('door' in p) parts.push(p.door === 'OPEN' ? 'mở cửa' : 'đóng cửa');
+    if ('armed' in p) parts.push(p.armed ? 'bật bảo vệ' : 'tắt bảo vệ');
+    return parts.join(', ') || payload;
+  } catch (_) {
+    return payload;
+  }
 }
 
 function Stat({ label, value, color = colors.text }) {

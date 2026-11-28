@@ -1,7 +1,7 @@
 // Tab "Quạt": AUTO/MANUAL và bật/tắt quạt
 import React from 'react';
 import { Alert, Text, View } from 'react-native';
-import { Button, Card, Row, Segmented, Toggle, styles } from '../components/ui';
+import { Button, Card, Hint, isAdmin, Row, Segmented, Toggle, styles } from '../components/ui';
 import { colors } from '../theme';
 
 export default function ControlScreen({ device }) {
@@ -24,7 +24,7 @@ export default function ControlScreen({ device }) {
     send({ fan: on }, on ? 'Bật quạt thủ công' : 'Tắt quạt thủ công');
   };
 
-  if (!s) return <Card title="Chưa có dữ liệu"><Text style={styles.muted}>Hãy kết nối ESP32 ở tab Cài đặt.</Text></Card>;
+  if (!s) return <Card title="Chưa có dữ liệu"><Hint>Đang chờ thiết bị...</Hint></Card>;
 
   return (
     <View>
@@ -38,38 +38,29 @@ export default function ControlScreen({ device }) {
             { label: '☝ MANUAL', value: 'MANUAL' },
           ]}
         />
-        <Text style={styles.muted}>
-          {s.mode === 'AUTO'
-            ? `AUTO: quạt tự bật khi ≥ ${s.onTemp}°C và tự tắt khi ≤ ${s.offTemp}°C.`
-            : 'MANUAL: bạn điều khiển quạt trực tiếp bằng công tắc bên dưới.'}
-        </Text>
+        <Hint>{s.mode === 'AUTO' ? `Tự bật ≥ ${s.onTemp}°C, tự tắt ≤ ${s.offTemp}°C.` : 'Bật/tắt bằng công tắc bên dưới.'}</Hint>
       </Card>
 
-      <Card title="Quạt (relay GPIO 26)">
+      <Card title="🌀 Quạt">
         <Row
-          label={s.fan ? 'Quạt đang chạy' : 'Quạt đang tắt'}
-          sub={s.mode === 'AUTO' ? 'Điều khiển theo nhiệt độ' : 'Điều khiển thủ công'}
+          label={s.fan ? 'Đang chạy' : 'Đang tắt'}
+          sub={s.mode === 'AUTO' ? 'Tự động theo nhiệt độ' : 'Thủ công'}
           right={<Toggle value={s.fan} disabled={disabled || s.mode !== 'MANUAL'} onValueChange={toggleFan} />}
-        />
-        <View style={{ height: 12 }} />
-        <Button
-          title={s.fan ? 'Tắt quạt thủ công' : 'Bật quạt thủ công'}
-          disabled={disabled || s.mode !== 'MANUAL'}
-          loading={device.busy}
-          onPress={() => toggleFan(!s.fan)}
         />
         {s.sensorError ? (
           <Text style={{ color: colors.red, fontSize: 13 }}>
-            ⚠ Cảm biến DHT11 lỗi — firmware tự tắt quạt để an toàn.
+            ⚠ Cảm biến nhiệt độ lỗi — quạt tự tắt để an toàn.
           </Text>
         ) : null}
       </Card>
 
-      <Card title="Ngưỡng nhiệt độ">
+      {isAdmin(device) ? (
+      <Card title="🎚 Ngưỡng nhiệt độ" collapsible defaultOpen={false}>
         <Row label="Bật quạt khi" right={<Text style={{ color: colors.orange, fontWeight: '800' }}>≥ {s.onTemp}°C</Text>} />
         <Row label="Tắt quạt khi" right={<Text style={{ color: colors.cyan, fontWeight: '800' }}>≤ {s.offTemp}°C</Text>} />
-        <Text style={[styles.muted, { marginTop: 8 }]}>Ngưỡng được đặt cứng trong firmware (NHiet_DO_BAT / NHiet_DO_TAT).</Text>
+        <Hint style={{ marginTop: 8 }}>Đặt trong firmware: NHiet_DO_BAT / NHiet_DO_TAT · relay GPIO 26.</Hint>
       </Card>
+      ) : null}
     </View>
   );
 }

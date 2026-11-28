@@ -6,7 +6,7 @@
 // =====================================================================
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
-import { Button, Card, Tag, styles } from './ui';
+import { Button, Card, Hint, Tag, styles } from './ui';
 import { colors } from '../theme';
 
 const LABEL = {
@@ -25,7 +25,7 @@ export default function DoorCard({ device }) {
   if (!s.door) {
     return (
       <Card title="🚪 Cửa gara">
-        <Text style={styles.muted}>ESP32 chưa gửi trạng thái cửa. Nạp firmware mới có điều khiển servo (GPIO 15).</Text>
+        <Hint>Thiết bị chưa hỗ trợ cửa.</Hint>
       </Card>
     );
   }
@@ -52,9 +52,7 @@ export default function DoorCard({ device }) {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={{ color: info.color, fontSize: 22, fontWeight: '800' }}>{info.text}</Text>
-          <Text style={styles.sub}>
-            {isOpen && s.doorAutoCloseSec ? `Tự đóng sau ${s.doorAutoCloseSec} giây · ` : ''}Quẹt thẻ hợp lệ để mở/đóng
-          </Text>
+          <Hint>{isOpen && s.doorAutoCloseSec ? `Tự đóng sau ${s.doorAutoCloseSec} giây` : 'Bấm nút hoặc quẹt thẻ'}</Hint>
         </View>
       </View>
       {error ? <Text style={{ color: colors.red, marginBottom: 10 }}>⚠ {error}</Text> : null}
@@ -65,7 +63,7 @@ export default function DoorCard({ device }) {
         loading={device.busy}
         onPress={() => send(isOpen ? 'CLOSE' : 'OPEN')}
       />
-      {!device.deviceOnline ? <Text style={styles.sub}>ESP32 offline — không thể điều khiển cửa.</Text> : null}
+      {!device.deviceOnline ? <Hint>Thiết bị đang offline.</Hint> : null}
     </Card>
   );
 }

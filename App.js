@@ -14,6 +14,7 @@ import { useMqttDevice } from './src/hooks/useMqttDevice';
 import { useBackendDevice } from './src/hooks/useBackendDevice';
 import { loadMode, saveMode } from './src/services/backendStorage';
 import { colors } from './src/theme';
+import { FadeIn, isAdmin } from './src/components/ui';
 import OverviewScreen from './src/screens/OverviewScreen';
 import ControlScreen from './src/screens/ControlScreen';
 import LightScreen from './src/screens/LightScreen';
@@ -126,9 +127,10 @@ function Shell({ device, onModeChange }) {
 
   const configured = device.configured;
   let banner = '';
-  if (configured && device.mode === 'backend' && !device.apiOnline && device.apiDetail) banner = '⚠ Mất kết nối máy chủ — đang thử lại. Dữ liệu bên dưới là dữ liệu cuối cùng.';
-  else if (configured && !device.brokerOnline) banner = '⚠ Mất kết nối MQTT Broker — đang tự kết nối lại. Dữ liệu bên dưới là dữ liệu cuối cùng.';
-  else if (configured && !device.deviceOnline) banner = '⚠ ESP32 không gửi dữ liệu (offline) — đang hiển thị dữ liệu cuối cùng.';
+  const admin = isAdmin(device);
+  if (configured && device.mode === 'backend' && !device.apiOnline && device.apiDetail) banner = admin ? '⚠ Mất kết nối máy chủ — đang thử lại.' : '⚠ Mất kết nối — đang thử lại...';
+  else if (configured && !device.brokerOnline) banner = admin ? '⚠ Mất kết nối MQTT Broker — đang tự kết nối lại.' : '⚠ Mất kết nối — đang thử lại...';
+  else if (configured && !device.deviceOnline) banner = admin ? '⚠ ESP32 không gửi dữ liệu (offline).' : '⚠ Thiết bị đang offline.';
 
   // Số yêu cầu chờ duyệt (chỉ admin) hiện cạnh mục menu
   const badgeOf = (key) => {
@@ -160,19 +162,24 @@ function Shell({ device, onModeChange }) {
               <Text style={s.eyebrow}>{wide ? 'IOT CONTROL CENTER' : 'SMART GARAGE'}</Text>
               <Text style={s.title}>{current.icon} {current.label}</Text>
             </View>
-            <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? 8 : 4, alignItems: 'flex-end' }}>
-              {device.mode === 'backend' ? <StatusPill ok={device.apiOnline} label="Máy chủ" /> : null}
-              <StatusPill ok={device.brokerOnline} label="Broker" />
-              <StatusPill ok={device.deviceOnline} label="ESP32" />
-            </View>
+            {/* Admin: 3 trạng thái kỹ thuật · Người dùng: 1 trạng thái gộp */}
+            {isAdmin(device) ? (
+              <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? 8 : 4, alignItems: 'flex-end' }}>
+                {device.mode === 'backend' ? <StatusPill ok={device.apiOnline} label="Máy chủ" /> : null}
+                <StatusPill ok={device.brokerOnline} label="Broker" />
+                <StatusPill ok={device.deviceOnline} label="ESP32" />
+              </View>
+            ) : (
+              <StatusPill ok={device.deviceOnline && device.brokerOnline} label={device.deviceOnline && device.brokerOnline ? 'Trực tuyến' : 'Mất kết nối'} />
+            )}
           </View>
 
           {/* Thanh cảnh báo khi mất mạng — dữ liệu cũ vẫn giữ trên màn hình */}
           {banner ? (
-            <View style={[s.offline, s.content]}>
+            <FadeIn style={[s.offline, s.content]}>
               <Text style={s.offlineText}>{banner}</Text>
-              {!device.brokerOnline && device.conn.detail ? <Text style={[s.offlineText, { opacity: 0.8 }]}>{device.conn.detail}</Text> : null}
-            </View>
+              {admin && !device.brokerOnline && device.conn.detail ? <Text style={[s.offlineText, { opacity: 0.8 }]}>{device.conn.detail}</Text> : null}
+            </FadeIn>
           ) : null}
 
           <ScrollView
@@ -181,7 +188,10 @@ function Shell({ device, onModeChange }) {
             keyboardShouldPersistTaps="handled"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.cyan} />}
           >
-            <Screen device={device} onModeChange={onModeChange} />
+            {/* Đổi màn hình: nội dung hiện dần + trượt nhẹ (key = tab để chạy lại hiệu ứng) */}
+            <FadeIn key={tab}>
+              <Screen device={device} onModeChange={onModeChange} />
+            </FadeIn>
           </ScrollView>
         </View>
       </View>

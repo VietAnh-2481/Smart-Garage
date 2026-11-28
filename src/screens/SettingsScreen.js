@@ -1,7 +1,7 @@
 // Tab "Cài đặt": chọn chế độ (Cloud / MQTT trực tiếp), tài khoản, cấu hình broker, nhật ký
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, Text, TextInput, View } from 'react-native';
-import { Button, Card, Row, Segmented, Tag, Toggle, styles } from '../components/ui';
+import { Button, Card, Hint, isAdmin, Row, Segmented, Tag, Toggle, styles } from '../components/ui';
 import { validateSettings } from '../services/validators';
 import { ConnState } from '../services/mqttService';
 import { DEFAULT_SETTINGS } from '../config';
@@ -83,7 +83,8 @@ function MqttSettings({ device }) {
 export default function SettingsScreen({ device, onModeChange }) {
   return (
     <View>
-      <Card title="Chế độ kết nối">
+      {isAdmin(device) ? (
+      <Card title="🔀 Chế độ kết nối" collapsible defaultOpen={device.mode === 'mqtt'}>
         <Segmented
           value={device.mode}
           onChange={(m) => m !== device.mode && onModeChange(m)}
@@ -92,14 +93,15 @@ export default function SettingsScreen({ device, onModeChange }) {
             { label: '📡 MQTT trực tiếp', value: 'mqtt' },
           ]}
         />
-        <Text style={styles.muted}>
+        <Hint>
           {device.mode === 'backend'
-            ? 'Đăng nhập tài khoản, dùng ở bất kỳ đâu có Internet. Realtime từ EMQX Cloud, lệnh và lịch sử qua máy chủ Vercel.'
-            : 'App tự kết nối broker (Mosquitto ws 9001 hoặc EMQX Cloud wss 8084), tự subscribe/publish topic. Không có lịch sử.'}
-        </Text>
+            ? 'Cloud: đăng nhập, realtime từ EMQX, lệnh và lịch sử qua Vercel.'
+            : 'MQTT trực tiếp: app tự subscribe/publish topic trên broker (demo tiêu chí A2).'}
+        </Hint>
       </Card>
+      ) : null}
       {device.mode === 'backend' ? <AccountSettings device={device} /> : <MqttSettings device={device} />}
-      <LogsCard device={device} />
+      {isAdmin(device) ? <LogsCard device={device} /> : null}
     </View>
   );
 }
@@ -109,15 +111,20 @@ function AccountSettings({ device }) {
   const u = device.user || {};
   return (
     <View>
-      <Card title="Tài khoản của bạn" right={<Tag text={u.role === 'admin' ? 'QUẢN TRỊ' : 'NGƯỜI DÙNG'} on />}>
-        <Row label={u.fullName || u.username || device.backend?.username || '--'} sub={'@' + (u.username || '') + ' · Máy chủ: ' + (device.backend?.serverUrl || '')} />
-        <Row label="Máy chủ" right={<Tag text={device.apiOnline ? 'OK' : 'LỖI'} on={device.apiOnline} danger={!device.apiOnline} />} />
-        <Row label="MQTT Broker (realtime)" sub={device.conn.detail || undefined} right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
-        <Row label="ESP32" right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
+      <Card title="👤 Tài khoản" right={<Tag text={u.role === 'admin' ? 'QUẢN TRỊ' : 'NGƯỜI DÙNG'} on />}>
+        <Row label={u.fullName || u.username || device.backend?.username || '--'} sub={'@' + (u.username || '')} />
         <View style={{ height: 10 }} />
-        <Button title="Kết nối lại ngay" onPress={device.reconnect} disabled={device.brokerOnline && device.apiOnline} />
         <Button title="Đăng xuất" variant="danger" onPress={device.logout} />
       </Card>
+      {u.role === 'admin' ? (
+        <Card title="🔌 Kết nối hệ thống" collapsible defaultOpen={false}>
+          <Row label="Máy chủ" sub={device.backend?.serverUrl} right={<Tag text={device.apiOnline ? 'OK' : 'LỖI'} on={device.apiOnline} danger={!device.apiOnline} />} />
+          <Row label="MQTT Broker (realtime)" sub={device.conn.detail || 'EMQX Cloud · wss 8084 · tài khoản chỉ đọc'} right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
+          <Row label="ESP32" right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
+          <View style={{ height: 10 }} />
+          <Button title="Kết nối lại ngay" onPress={device.reconnect} disabled={device.brokerOnline && device.apiOnline} />
+        </Card>
+      ) : null}
       <EditName device={device} />
       <ChangePassword device={device} />
       {u.role === 'admin' ? <UserAdmin device={device} /> : null}
@@ -141,8 +148,8 @@ function EditName({ device }) {
     }
   };
   return (
-    <Card title="🪪 Họ tên">
-      <Field label="Hiện trên màn hình ESP32 và lịch sử ra vào khi bạn quẹt thẻ" value={name} onChangeText={setName} autoCapitalize="words" />
+    <Card title="🪪 Họ tên" collapsible defaultOpen={false}>
+      <Field label="Hiện khi bạn quẹt thẻ" value={name} onChangeText={setName} autoCapitalize="words" />
       {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
       <Button title="Lưu họ tên" onPress={save} disabled={!name.trim() || name.trim() === device.user?.fullName} />
     </Card>
@@ -170,7 +177,7 @@ function ChangePassword({ device }) {
     }
   };
   return (
-    <Card title="🔑 Đổi mật khẩu">
+    <Card title="🔑 Đổi mật khẩu" collapsible defaultOpen={false}>
       <Field label="Mật khẩu hiện tại" value={oldPassword} onChangeText={setOld} secureTextEntry />
       <Field label="Mật khẩu mới (≥ 6 ký tự)" value={newPassword} onChangeText={setNew} secureTextEntry />
       <Field label="Nhập lại mật khẩu mới" value={again} onChangeText={setAgain} secureTextEntry />
@@ -253,7 +260,7 @@ function UserAdmin({ device }) {
         )}
       </Card>
 
-      <Card title="👥 Tài khoản" right={<Text style={styles.sub}>{others.length} tài khoản</Text>}>
+      <Card title="👥 Danh sách tài khoản" right={<Text style={styles.sub}>{others.length}</Text>} collapsible defaultOpen={false}>
         {others.map((u) => {
           const isMe = u.username === me;
           return (
@@ -325,7 +332,7 @@ function CreateUser({ device, onCreated }) {
   };
 
   return (
-    <Card title="➕ Tạo tài khoản mới">
+    <Card title="➕ Tạo tài khoản mới" collapsible defaultOpen={false}>
       <Field label="Họ tên" value={fullName} onChangeText={setFullName} />
       <Field label="Tên đăng nhập (3–30 ký tự chữ/số/_)" value={username} onChangeText={setUsername} />
       <Field label="Mật khẩu (≥ 6 ký tự)" value={password} onChangeText={setPassword} secureTextEntry />
@@ -338,7 +345,7 @@ function CreateUser({ device, onCreated }) {
 
 function LogsCard({ device }) {
   return (
-    <Card title="📋 Nhật ký" right={<Text style={styles.sub}>{device.logs.length} sự kiện</Text>}>
+    <Card title="📋 Nhật ký hệ thống" right={<Text style={styles.sub}>{device.logs.length}</Text>} collapsible defaultOpen={device.mode === 'mqtt'}>
         {device.logs.length === 0 ? (
           <Text style={styles.muted}>Chưa có sự kiện.</Text>
         ) : (

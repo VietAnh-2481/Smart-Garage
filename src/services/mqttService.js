@@ -26,7 +26,7 @@ function explainError(err) {
   const msg = (err && (err.errorMessage || err.message)) || 'Lỗi không xác định';
   if (/not authori[sz]ed|bad user|code 4|code 5|AMQJS0006/i.test(msg)) return 'Sai tài khoản/mật khẩu MQTT hoặc không được phép';
   if (/timed out|timeout|AMQJS0016/i.test(msg)) return 'Hết thời gian chờ — kiểm tra địa chỉ, cổng, TLS, Internet';
-  if (/socket|AMQJS0007|AMQJS0008/i.test(msg)) return 'Không mở được WebSocket tới broker (sai IP/cổng hoặc khác mạng)';
+  if (/socket|AMQJS0007|AMQJS0008/i.test(msg)) return 'Không vào được broker: sai tài khoản/mật khẩu MQTT, hoặc sai địa chỉ/cổng/TLS';
   return msg;
 }
 
