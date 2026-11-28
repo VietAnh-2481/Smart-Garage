@@ -44,9 +44,9 @@ export default function OverviewScreen({ device }) {
 
       <Card title="Kết nối">
         {device.mode === 'backend' ? (
-          <Row label="Backend" sub={device.endpointLabel} right={<Tag text={device.wsOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.wsOnline} danger={!device.wsOnline} />} />
+          <Row label="Máy chủ (Vercel)" sub={device.endpointLabel} right={<Tag text={device.apiOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.apiOnline} danger={!device.apiOnline} />} />
         ) : null}
-        <Row label="MQTT Broker" sub={device.mode === 'mqtt' ? device.endpointLabel : 'Backend ⇄ Mosquitto'} right={<Tag text={device.brokerOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
+        <Row label="MQTT Broker" sub={device.mode === 'mqtt' ? device.endpointLabel : 'Realtime từ HiveMQ Cloud (wss)'} right={<Tag text={device.brokerOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
         <Row label="ESP32" sub={'IP ' + (s.ip || '--')} right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
         {device.lastUpdate ? <Text style={styles.sub}>Bản tin gần nhất: {new Date(device.lastUpdate).toLocaleTimeString('vi-VN')}</Text> : null}
       </Card>

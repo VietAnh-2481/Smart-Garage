@@ -1,5 +1,7 @@
 // =====================================================================
-// config.js — Cấu hình backend. Sửa trong file .env (copy từ .env.example).
+// config.js — Cấu hình backend, đọc từ biến môi trường.
+//  - Trên Vercel: Project → Settings → Environment Variables
+//  - Chạy trên máy: file backend/.env (copy từ .env.example)
 // =====================================================================
 require('dotenv').config();
 
@@ -9,16 +11,30 @@ module.exports = {
   port: Number(process.env.PORT || 3000),
   jwtSecret: process.env.JWT_SECRET || 'doi-chuoi-bi-mat-nay-truoc-khi-nop',
   jwtExpires: process.env.JWT_EXPIRES || '7d',
-  dbFile: process.env.DB_FILE || './data/smartgarage.db',
 
-  // Tài khoản đăng nhập mặc định, tạo lần đầu khi database trống
+  // Postgres (Neon). Vercel tự thêm DATABASE_URL khi gắn database Neon vào project.
+  databaseUrl: process.env.DATABASE_URL || process.env.POSTGRES_URL || '',
+
+  // Tài khoản quản trị, tạo tự động lần đầu khi database trống
   adminUser: process.env.ADMIN_USER || 'admin',
   adminPass: process.env.ADMIN_PASS || 'Admin@123',
 
+  // Khoá bí mật ESP32 gửi kèm header X-Device-Key khi POST /api/v1/ingest/*
+  deviceKey: process.env.DEVICE_KEY || '',
+
+  // Broker MQTT: backend chỉ dùng để PUBLISH lệnh (QoS 1)
   mqtt: {
-    url: process.env.MQTT_URL || 'mqtt://localhost:1883', // backend chạy cùng máy broker
+    url: process.env.MQTT_URL || 'mqtt://localhost:1883',   // HiveMQ: mqtts://<cluster>:8883
     username: process.env.MQTT_USER || 'backend',
     password: process.env.MQTT_PASS || 'backend123',
+  },
+
+  // Broker cho app/website nhận realtime (WebSocket). Tài khoản CHỈ ĐỌC,
+  // chỉ cấp cho người đã đăng nhập qua GET /api/v1/devices/esp32/mqtt-config
+  mqttWeb: {
+    url: process.env.MQTT_WS_URL || 'ws://localhost:9001/mqtt', // HiveMQ: wss://<cluster>:8884/mqtt
+    username: process.env.MQTT_WEB_USER || 'app',
+    password: process.env.MQTT_WEB_PASS || 'app123',
   },
 
   topics: {
@@ -30,6 +46,6 @@ module.exports = {
     cmdSecurity: `${base}/cmd/security`,
   },
 
-  telemetryEveryMs: 10000, // lưu nhiệt độ/độ ẩm vào DB tối đa 10 giây/lần (và ngay khi trạng thái quan trọng đổi)
-  deviceStaleMs: 8000,     // quá 8 giây không có state -> ESP32 offline
+  // ESP32 gửi trạng thái lên /ingest 30 giây/lần -> quá 90 giây không có = offline
+  deviceStaleMs: 90000,
 };

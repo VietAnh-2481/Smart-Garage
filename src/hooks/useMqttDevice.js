@@ -76,12 +76,15 @@ export function useMqttDevice() {
           const s = parseDeviceState(payload);
           setState(s);
           setLastUpdate(Date.now());
+          // Nhận được state = ESP32 đang chạy (sửa trường hợp LWT "offline" cũ tới muộn)
+          setDeviceStatus('online');
           diffAndLog(s);
           if (s.temp !== null) setHistory((h) => [...h, { t: s.temp, h: s.hum }].slice(-MAX_HISTORY));
         } catch (e) {
           addLog(e.message, 'LOI'); // dữ liệu hỏng -> bỏ qua, giữ dữ liệu cũ
         }
       } else if (topic === topics.status) {
+        if (!payload) return; // tin rỗng = xoá retained, không phải thiết bị offline
         const st = payload === 'online' ? 'online' : 'offline';
         setDeviceStatus(st);
         addLog('ESP32 ' + (st === 'online' ? 'ONLINE' : 'OFFLINE (mất kết nối broker)'), 'THIET_BI');
@@ -165,7 +168,7 @@ export function useMqttDevice() {
 
   return {
     mode: 'mqtt',
-    endpointLabel: settings?.host ? `MQTT ws://${settings.host}:${settings.port}` : 'Chưa cấu hình broker',
+    endpointLabel: settings?.host ? `MQTT ${settings.tls ? 'wss' : 'ws'}://${settings.host}:${settings.port}` : 'Chưa cấu hình broker',
     configured: !!settings?.host,
     settings, updateSettings, topics,
     conn, brokerOnline, deviceOnline, deviceStatus,

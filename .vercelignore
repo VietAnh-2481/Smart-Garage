@@ -1,0 +1,13 @@
+# Khong tai len Vercel: firmware, broker, file bi mat, log, ban build cu
+esp32/
+broker/
+mock-esp32/
+backend/data/
+backend/node_modules/
+backend/tests/
+backend/.env
+.env*
+*.log
+dist/
+.expo/
+node_modules/

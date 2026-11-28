@@ -1,21 +1,22 @@
 // =====================================================================
-// useBackendDevice.js — CHẾ ĐỘ "Qua Backend":
-//   ESP32 → MQTT → Backend Node.js → (REST + WebSocket) → App
-//  - Đăng nhập lấy JWT
-//  - Nhận realtime qua WebSocket, gửi lệnh qua REST
-//  - Đọc lịch sử (telemetry, sự kiện, lệnh) từ database của backend
+// useBackendDevice.js — CHẾ ĐỘ "Cloud" (mặc định):
+//   - Đăng nhập tài khoản/mật khẩu với máy chủ Vercel -> nhận JWT
+//   - Lấy cấu hình broker (tài khoản CHỈ ĐỌC) -> nhận REALTIME thẳng từ HiveMQ Cloud (wss)
+//   - Gửi lệnh qua REST: app -> Vercel -> HiveMQ (QoS 1) -> ESP32
+//   - Đọc lịch sử (cảm biến, sự kiện, lệnh) từ database Postgres (Neon)
 // Trả về cùng "giao diện" với useMqttDevice để các màn hình dùng chung.
 // =====================================================================
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { login as apiLogin, normalizeServerUrl, request } from '../services/apiService';
-import { RealtimeService } from '../services/realtimeService';
+import { ConnState, MqttService } from '../services/mqttService';
 import { loadBackend, saveBackend } from '../services/backendStorage';
-import { parseDeviceState } from '../services/validators';
-import { DEVICE_STALE_MS } from '../config';
+import { parseDeviceState, parseEvent } from '../services/validators';
+import { DEVICE_STALE_MS, defaultServerUrl } from '../config';
 
 const MAX_HISTORY = 30;
 const MAX_LOGS = 150;
+const API_CHECK_MS = 30000; // 30 giây kiểm tra máy chủ một lần
 
 function nowText(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
@@ -23,12 +24,14 @@ function nowText(d = new Date()) {
 }
 
 export function useBackendDevice() {
-  const rt = useMemo(() => new RealtimeService(), []);
-  const [cfg, setCfg] = useState(null); // { serverUrl, username, token }
+  const mq = useMemo(() => new MqttService(), []);
+  const [cfg, setCfg] = useState(null); // { serverUrl, username, token } — null = đang đọc bộ nhớ
   const [user, setUser] = useState(null);
-  const [wsOk, setWsOk] = useState(false);
-  const [wsDetail, setWsDetail] = useState('');
-  const [health, setHealth] = useState({ brokerOnline: false, deviceOnline: false, deviceStatus: 'unknown' });
+  const [apiOk, setApiOk] = useState(false);
+  const [apiDetail, setApiDetail] = useState('');
+  const [conn, setConn] = useState({ state: ConnState.IDLE, detail: '' });
+  const [topics, setTopics] = useState(null);
+  const [deviceStatus, setDeviceStatus] = useState('unknown');
   const [state, setState] = useState(null);
   const [lastUpdate, setLastUpdate] = useState(null);
   const [now, setNow] = useState(Date.now());
@@ -38,125 +41,161 @@ export function useBackendDevice() {
   const cfgRef = useRef(null);
   cfgRef.current = cfg;
 
-  const addLog = useCallback((msg, cat = 'APP', time = nowText()) => {
-    setLogs((old) => [{ id: Date.now() + Math.random(), time, cat, msg }, ...old].slice(0, MAX_LOGS));
+  const addLog = useCallback((msg, cat = 'APP') => {
+    setLogs((old) => [{ id: Date.now() + Math.random(), time: nowText(), cat, msg }, ...old].slice(0, MAX_LOGS));
   }, []);
 
-  const applyState = useCallback((raw) => {
-    if (!raw) return;
-    try {
-      const s = parseDeviceState(JSON.stringify(raw));
-      setState(s);
-      setLastUpdate(Date.now());
-      if (s.temp !== null) setHistory((h) => [...h, { t: s.temp, h: s.hum }].slice(-MAX_HISTORY));
-    } catch (e) {
-      addLog(e.message, 'LOI');
-    }
-  }, [addLog]);
+  const applyState = useCallback((s) => {
+    setState(s);
+    setLastUpdate(Date.now());
+    if (s.temp !== null) setHistory((h) => [...h, { t: s.temp, h: s.hum }].slice(-MAX_HISTORY));
+  }, []);
 
-  const logout = useCallback(async () => {
-    rt.disconnect();
+  // Gọi API có token. Lỗi 401 (token hết hạn) -> đăng xuất.
+  const api = useCallback(async (path, opts = {}) => {
+    const c = cfgRef.current;
+    try {
+      const r = await request(c.serverUrl, path, { ...opts, token: c.token });
+      setApiOk(true);
+      setApiDetail('');
+      return r;
+    } catch (e) {
+      if (e.status === 401) logoutRef.current?.('Phiên đăng nhập hết hạn — đăng nhập lại');
+      else if (e.status === 0) {
+        setApiOk(false);
+        setApiDetail(e.message);
+      }
+      throw e;
+    }
+  }, []);
+
+  const logout = useCallback(async (reason) => {
+    mq.disconnect();
     setUser(null);
-    setWsOk(false);
+    setApiOk(false);
+    setState(null);
+    setLastUpdate(null);
+    setHistory([]);
+    if (reason) addLog(reason, 'LOI');
     const c = cfgRef.current || {};
-    const next = { serverUrl: c.serverUrl || '', username: c.username || 'admin', token: null };
+    const next = { serverUrl: c.serverUrl || defaultServerUrl(), username: c.username || '', token: null };
     await saveBackend(next);
     setCfg(next);
-  }, [rt]);
+  }, [mq, addLog]);
+  const logoutRef = useRef(null);
+  logoutRef.current = logout;
 
-  // 1) Đọc cấu hình đã lưu
+  // 1) Đọc phiên đăng nhập đã lưu
   useEffect(() => {
-    loadBackend().then(setCfg);
+    loadBackend().then((b) => setCfg({ ...b, serverUrl: b.serverUrl || defaultServerUrl() }));
   }, []);
 
-  // 2) Callback realtime
+  // 2) Tin nhắn realtime từ broker
   useEffect(() => {
-    rt.onStatus = (ok, detail) => {
-      setWsOk(ok);
-      setWsDetail(detail);
-      addLog(ok ? 'Đã kết nối realtime backend' : detail, ok ? 'KET_NOI' : 'LOI');
-    };
-    rt.onUnauthorized = () => {
-      addLog('Phiên đăng nhập hết hạn — đăng nhập lại', 'LOI');
-      logout();
-    };
-    rt.onMessage = (msg) => {
-      if (msg.type === 'snapshot') {
-        setHealth(msg.data);
-        applyState(msg.data.state);
-      } else if (msg.type === 'state') applyState(msg.data);
-      else if (msg.type === 'health') setHealth((h) => ({ ...h, ...msg.data }));
-      else if (msg.type === 'event') addLog(msg.data.msg, msg.data.type, nowText(new Date(msg.data.ts)));
-    };
-    return () => rt.disconnect();
-  }, [rt, addLog, applyState, logout]);
+    mq.onStateChange = (st, detail) => setConn({ state: st, detail });
+    mq.onLog = (msg, cat) => addLog(msg, cat);
+    return () => mq.disconnect();
+  }, [mq, addLog]);
 
-  // 3) Có token -> kiểm tra token, mở WebSocket
   useEffect(() => {
-    if (!cfg?.token || !cfg.serverUrl) return;
+    if (!topics) return;
+    mq.onMessage = (topic, payload) => {
+      if (topic === topics.state) {
+        try {
+          applyState(parseDeviceState(payload));
+          setDeviceStatus('online'); // có dữ liệu = ESP32 đang chạy
+        } catch (e) {
+          addLog(e.message, 'LOI'); // dữ liệu hỏng -> bỏ qua, giữ dữ liệu cũ
+        }
+      } else if (topic === topics.status) {
+        if (!payload) return; // tin rỗng = xoá retained, không phải offline
+        const st = payload === 'online' ? 'online' : 'offline';
+        setDeviceStatus(st);
+        addLog('ESP32 ' + (st === 'online' ? 'ONLINE' : 'OFFLINE (mất kết nối broker)'), 'THIET_BI');
+      } else if (topic === topics.event) {
+        const e = parseEvent(payload);
+        addLog(e.msg, e.type);
+      }
+    };
+  }, [mq, topics, applyState, addLog]);
+
+  // 3) Có token -> kiểm tra token, lấy cấu hình broker, mở kết nối realtime
+  useEffect(() => {
+    if (!cfg?.token) return;
     let cancelled = false;
-    request(cfg.serverUrl, '/auth/me', { token: cfg.token })
-      .then((r) => {
+    (async () => {
+      try {
+        const me = await api('/auth/me');
         if (cancelled) return;
-        setUser(r.user);
-        rt.connect(cfg.serverUrl, cfg.token);
-      })
-      .catch((e) => {
+        setUser(me.user);
+        // Trạng thái cuối cùng lưu trong database (hiện ngay, trước khi realtime kịp về)
+        api('/devices/esp32/state')
+          .then((r) => { if (!cancelled && r.state) setState((old) => old || r.state); })
+          .catch(() => {});
+        const m = await api('/devices/esp32/mqtt-config');
         if (cancelled) return;
-        if (e.status === 401) logout();
-        else {
-          // Backend tắt: vẫn giữ đăng nhập, WebSocket sẽ tự thử lại
+        setTopics(m.topics);
+        mq.clearSubscriptions();
+        mq.subscribe(m.topics.state, 1);
+        mq.subscribe(m.topics.status, 1);
+        mq.subscribe(m.topics.event, 1);
+        mq.connect({ host: m.host, port: m.port, path: m.path, tls: m.tls, username: m.username, password: m.password });
+      } catch (e) {
+        if (!cancelled && e.status !== 401) {
           setUser({ username: cfg.username, role: '?' });
           addLog(e.message, 'LOI');
-          rt.connect(cfg.serverUrl, cfg.token);
         }
-      });
+      }
+    })();
     return () => { cancelled = true; };
-  }, [cfg, rt, logout, addLog]);
+  }, [cfg, api, mq, addLog]);
 
-  // 4) Quay lại từ nền -> kết nối lại ngay
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => s === 'active' && rt.reconnectNow());
-    return () => sub.remove();
-  }, [rt]);
-
+  // 4) Kiểm tra máy chủ định kỳ + đồng hồ 1 giây (phát hiện ESP32 im lặng)
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+  useEffect(() => {
+    if (!cfg?.token) return;
+    const id = setInterval(() => api('/auth/me').catch(() => {}), API_CHECK_MS);
+    return () => clearInterval(id);
+  }, [cfg, api]);
 
-  const login = useCallback(async (serverUrl, username, password) => {
-    const url = normalizeServerUrl(serverUrl);
+  // 5) Quay lại từ nền -> kết nối lại ngay
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && mq.reconnectNow());
+    return () => sub.remove();
+  }, [mq]);
+
+  const login = useCallback(async (username, password, serverUrl) => {
+    const url = normalizeServerUrl(serverUrl || cfgRef.current?.serverUrl || defaultServerUrl());
     const r = await apiLogin(url, username.trim(), password);
     const next = { serverUrl: url, username: username.trim(), token: r.token };
     await saveBackend(next);
     setState(null);
     setHistory([]);
+    setApiOk(true);
     setCfg(next);
-    addLog(`Đăng nhập ${username} tại ${url}`, 'CAI_DAT');
+    addLog(`Đăng nhập ${username.trim()}`, 'CAI_DAT');
   }, [addLog]);
 
-  const brokerOnline = wsOk && health.brokerOnline;
-  const deviceOnline = brokerOnline && health.deviceOnline && lastUpdate !== null && now - lastUpdate < DEVICE_STALE_MS;
-
-  // Gọi API có token (dùng cho màn Lịch sử)
-  const api = useCallback((path) => request(cfgRef.current.serverUrl, path, { token: cfgRef.current.token }), []);
+  const brokerOnline = conn.state === ConnState.CONNECTED;
+  const deviceOnline =
+    brokerOnline && deviceStatus !== 'offline' && lastUpdate !== null && now - lastUpdate < DEVICE_STALE_MS;
 
   const send = useCallback(async (path, body, label, cat) => {
-    if (!wsOk) throw new Error('Chưa kết nối backend');
     if (!deviceOnline) throw new Error('ESP32 đang offline — lệnh sẽ không được thực hiện');
     setBusy(true);
     try {
-      await request(cfgRef.current.serverUrl, '/devices/esp32/' + path, { method: 'POST', body, token: cfgRef.current.token });
-      addLog(`${label} (REST → backend → MQTT)`, cat);
+      await api('/devices/esp32/' + path, { method: 'POST', body });
+      addLog(`${label} (app → máy chủ → MQTT)`, cat);
     } catch (e) {
-      if (e.status === 401) logout();
       addLog(`Lỗi khi ${label.toLowerCase()}: ${e.message}`, 'LOI');
       throw e;
     } finally {
       setBusy(false);
     }
-  }, [wsOk, deviceOnline, addLog, logout]);
+  }, [deviceOnline, api, addLog]);
 
   const control = useCallback((body, label, cat = 'DIEU_KHIEN') => send('control', body, label, cat), [send]);
   const security = useCallback(
@@ -166,15 +205,18 @@ export function useBackendDevice() {
 
   return {
     mode: 'backend',
-    endpointLabel: cfg?.serverUrl ? `Backend ${cfg.serverUrl}` : 'Chưa cấu hình backend',
-    configured: !!(cfg?.serverUrl && cfg?.token),
-    backend: cfg, user, login, logout, api,
-    conn: { state: wsOk ? 'CONNECTED' : 'RECONNECTING', detail: wsDetail },
-    wsOnline: wsOk, brokerOnline, deviceOnline, deviceStatus: health.deviceStatus,
-    topics: null, settings: null,
+    endpointLabel: cfg?.serverUrl || '',
+    configured: !!cfg?.token,
+    backend: cfg, user, login, logout: () => logout(), api,
+    apiOnline: apiOk, apiDetail,
+    conn, brokerOnline, deviceOnline, deviceStatus,
+    topics, settings: null,
     state, lastUpdate, history,
     logs, clearLogs: () => setLogs([]),
     busy, control, security,
-    reconnect: () => rt.reconnectNow(),
+    reconnect: () => {
+      mq.reconnectNow();
+      if (cfgRef.current?.token) api('/auth/me').catch(() => {});
+    },
   };
 }

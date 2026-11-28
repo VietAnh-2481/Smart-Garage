@@ -1,12 +1,13 @@
 // =====================================================================
 // App.js — Khung chính của app: tiêu đề, thanh trạng thái kết nối,
 // nội dung tab đang chọn và thanh tab ở dưới cùng.
-// Hai chế độ kết nối (chọn ở tab Cài đặt):
-//   - "Qua Backend":     ESP32 → MQTT → Backend Node.js → REST/WebSocket → App
-//   - "MQTT trực tiếp":  ESP32 → MQTT ⇄ App (WebSocket cổng 9001)
+// Hai chế độ kết nối:
+//   - "Cloud" (mặc định): đăng nhập tài khoản → realtime từ HiveMQ Cloud,
+//                         lệnh/lịch sử qua máy chủ Vercel. Dùng được ở bất kỳ đâu.
+//   - "MQTT trực tiếp":   app tự kết nối broker (Mosquitto ws 9001 / HiveMQ wss 8884)
 // =====================================================================
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useMqttDevice } from './src/hooks/useMqttDevice';
@@ -19,6 +20,7 @@ import LightScreen from './src/screens/LightScreen';
 import SecurityScreen from './src/screens/SecurityScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
+import LoginScreen from './src/screens/LoginScreen';
 
 const TABS = [
   { key: 'overview', icon: '📊', label: 'Tổng quan', Screen: OverviewScreen },
@@ -52,7 +54,10 @@ function Root() {
 }
 
 function BackendMain({ onModeChange }) {
-  return <Shell device={useBackendDevice()} onModeChange={onModeChange} />;
+  const device = useBackendDevice();
+  if (!device.backend) return <View style={s.safe} />; // đang đọc phiên đăng nhập đã lưu
+  if (!device.configured) return <LoginScreen device={device} onModeChange={onModeChange} />;
+  return <Shell device={device} onModeChange={onModeChange} />;
 }
 
 function MqttMain({ onModeChange }) {
@@ -85,20 +90,21 @@ function Shell({ device, onModeChange }) {
 
   const configured = device.configured;
   let banner = '';
-  if (configured && device.mode === 'backend' && !device.wsOnline) banner = '⚠ Mất kết nối Backend — đang tự kết nối lại. Dữ liệu bên dưới là dữ liệu cuối cùng.';
+  if (configured && device.mode === 'backend' && !device.apiOnline && device.apiDetail) banner = '⚠ Mất kết nối máy chủ — đang thử lại. Dữ liệu bên dưới là dữ liệu cuối cùng.';
   else if (configured && !device.brokerOnline) banner = '⚠ Mất kết nối MQTT Broker — đang tự kết nối lại. Dữ liệu bên dưới là dữ liệu cuối cùng.';
   else if (configured && !device.deviceOnline) banner = '⚠ ESP32 không gửi dữ liệu (offline) — đang hiển thị dữ liệu cuối cùng.';
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
       <StatusBar style="light" />
+      <View style={s.frame}>
       <View style={s.header}>
         <View>
           <Text style={s.eyebrow}>IOT CONTROL CENTER</Text>
           <Text style={s.title}>ESP32 Smart Garage</Text>
         </View>
         <View style={{ gap: 4, alignItems: 'flex-end' }}>
-          {device.mode === 'backend' ? <StatusPill ok={device.wsOnline} label="Backend" /> : null}
+          {device.mode === 'backend' ? <StatusPill ok={device.apiOnline} label="Máy chủ" /> : null}
           <StatusPill ok={device.brokerOnline} label="Broker" />
           <StatusPill ok={device.deviceOnline} label="ESP32" />
         </View>
@@ -120,9 +126,10 @@ function Shell({ device, onModeChange }) {
       >
         <Screen device={device} onModeChange={onModeChange} />
       </ScrollView>
+      </View>
 
       <SafeAreaView edges={['bottom']} style={s.tabbar}>
-        <View style={{ flexDirection: 'row' }}>
+        <View style={[{ flexDirection: 'row' }, s.tabRow]}>
           {TABS.map((t) => {
             const active = t.key === tab;
             return (
@@ -149,6 +156,9 @@ function StatusPill({ ok, label }) {
 
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
+  // Trên máy tính (web): giới hạn chiều rộng, căn giữa cho dễ nhìn; điện thoại giữ nguyên toàn màn hình
+  frame: { flex: 1, width: '100%', maxWidth: Platform.OS === 'web' ? 960 : undefined, alignSelf: 'center', overflow: 'hidden' },
+  tabRow: { width: '100%', maxWidth: Platform.OS === 'web' ? 960 : undefined, alignSelf: 'center' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 },
   eyebrow: { color: colors.cyan, fontSize: 10, letterSpacing: 2, fontWeight: '800' },
   title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: 2 },

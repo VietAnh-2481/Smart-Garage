@@ -1,9 +1,8 @@
-// Tab "Cài đặt": chọn chế độ kết nối (Qua Backend / MQTT trực tiếp), cấu hình, đăng nhập, nhật ký
-import React, { useEffect, useState } from 'react';
-import { Alert, Text, TextInput, View } from 'react-native';
-import { Button, Card, Row, Segmented, Tag, styles } from '../components/ui';
+// Tab "Cài đặt": chọn chế độ (Cloud / MQTT trực tiếp), tài khoản, cấu hình broker, nhật ký
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Button, Card, Row, Segmented, Tag, Toggle, styles } from '../components/ui';
 import { validateSettings } from '../services/validators';
-import { validateServerUrl } from '../services/apiService';
 import { ConnState } from '../services/mqttService';
 import { DEFAULT_SETTINGS } from '../config';
 import { colors } from '../theme';
@@ -39,6 +38,7 @@ function MqttSettings({ device }) {
     await device.updateSettings({
       host: form.host.trim(),
       port: String(Number(form.port)),
+      tls: !!form.tls,
       username: form.username.trim(),
       password: form.password,
       topicBase: form.topicBase.trim(),
@@ -49,7 +49,7 @@ function MqttSettings({ device }) {
   return (
     <View>
       <Card title="Trạng thái" right={<Tag text={CONN_TEXT[st]} on={st === ConnState.CONNECTED} danger={st === ConnState.RECONNECTING} />}>
-        <Row label="MQTT Broker" sub={device.conn.detail || (device.settings?.host ? `ws://${device.settings.host}:${device.settings.port}` : 'Chưa cấu hình')} right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
+        <Row label="MQTT Broker" sub={device.conn.detail || (device.settings?.host ? `${device.settings.tls ? 'wss' : 'ws'}://${device.settings.host}:${device.settings.port}` : 'Chưa cấu hình')} right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
         <Row label="ESP32" sub={device.deviceStatus === 'offline' ? 'Broker báo ESP32 offline (LWT)' : 'Gửi trạng thái mỗi 2 giây'} right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
         <View style={{ height: 10 }} />
         <Button title="Kết nối lại ngay" onPress={device.reconnect} disabled={device.brokerOnline || !device.settings?.host} />
@@ -57,10 +57,12 @@ function MqttSettings({ device }) {
 
       <Card title="Cấu hình MQTT Broker">
         <Text style={[styles.muted, { marginBottom: 10 }]}>
-          Nhập IP máy tính đang chạy Mosquitto. Điện thoại, máy tính và ESP32 phải cùng một mạng Wi-Fi.
+          Mosquitto trên máy tính: IP máy, cổng 9001, tắt TLS (cùng Wi-Fi).{'\n'}HiveMQ Cloud: Cluster URL, cổng 8884, bật TLS (dùng ở đâu cũng được).
         </Text>
-        <Field label="IP / tên máy broker" value={form.host} onChangeText={set('host')} error={errors.host} placeholder="172.20.10.2" keyboardType="numbers-and-punctuation" />
+        <Field label="IP / tên máy broker" value={form.host} onChangeText={set('host')} error={errors.host} placeholder="172.20.10.2 hoặc xxxx.hivemq.cloud" keyboardType="url" />
         <Field label="Cổng WebSocket" value={String(form.port)} onChangeText={set('port')} error={errors.port} placeholder="9001" keyboardType="number-pad" />
+        <Row label="Bảo mật TLS (wss)" sub="Bắt buộc với HiveMQ Cloud" right={<Toggle value={form.tls} onValueChange={(v) => setForm((f) => ({ ...f, tls: v }))} />} />
+        <View style={{ height: 10 }} />
         <Field label="Tài khoản" value={form.username} onChangeText={set('username')} error={errors.username} placeholder="app" />
         <Field label="Mật khẩu" value={form.password} onChangeText={set('password')} error={errors.password} placeholder="app123" secureTextEntry />
         <Field label="Topic gốc" value={form.topicBase} onChangeText={set('topicBase')} error={errors.topicBase} placeholder="garage/esp32" />
@@ -86,80 +88,136 @@ export default function SettingsScreen({ device, onModeChange }) {
           value={device.mode}
           onChange={(m) => m !== device.mode && onModeChange(m)}
           options={[
-            { label: '🖥 Qua Backend', value: 'backend' },
+            { label: '☁️ Cloud', value: 'backend' },
             { label: '📡 MQTT trực tiếp', value: 'mqtt' },
           ]}
         />
         <Text style={styles.muted}>
           {device.mode === 'backend'
-            ? 'ESP32 → MQTT → Backend Node.js → App. Có đăng nhập, lịch sử lưu database, dùng chung với website.'
-            : 'App kết nối thẳng Mosquitto qua WebSocket (cổng 9001), subscribe/publish topic. Không có lịch sử.'}
+            ? 'Đăng nhập tài khoản, dùng ở bất kỳ đâu có Internet. Realtime từ HiveMQ Cloud, lệnh và lịch sử qua máy chủ Vercel.'
+            : 'App tự kết nối broker (Mosquitto ws 9001 hoặc HiveMQ wss 8884), tự subscribe/publish topic. Không có lịch sử.'}
         </Text>
       </Card>
-      {device.mode === 'backend' ? <BackendSettings device={device} /> : <MqttSettings device={device} />}
+      {device.mode === 'backend' ? <AccountSettings device={device} /> : <MqttSettings device={device} />}
       <LogsCard device={device} />
     </View>
   );
 }
 
-function BackendSettings({ device }) {
-  const b = device.backend || {};
-  const [serverUrl, setServerUrl] = useState(b.serverUrl || '');
-  const [username, setUsername] = useState(b.username || 'admin');
-  const [password, setPassword] = useState('');
-  const [errors, setErrors] = useState({});
+// ---------------- Chế độ Cloud: tài khoản, đổi mật khẩu, quản lý người dùng ----------------
+function AccountSettings({ device }) {
+  const u = device.user || {};
+  return (
+    <View>
+      <Card title="Tài khoản" right={<Tag text={u.role === 'admin' ? 'QUẢN TRỊ' : 'NGƯỜI DÙNG'} on />}>
+        <Row label={u.username || device.backend?.username || '--'} sub={'Máy chủ: ' + (device.backend?.serverUrl || '')} />
+        <Row label="Máy chủ" right={<Tag text={device.apiOnline ? 'OK' : 'LỖI'} on={device.apiOnline} danger={!device.apiOnline} />} />
+        <Row label="MQTT Broker (realtime)" sub={device.conn.detail || undefined} right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
+        <Row label="ESP32" right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
+        <View style={{ height: 10 }} />
+        <Button title="Kết nối lại ngay" onPress={device.reconnect} disabled={device.brokerOnline && device.apiOnline} />
+        <Button title="Đăng xuất" variant="danger" onPress={device.logout} />
+      </Card>
+      <ChangePassword device={device} />
+      {u.role === 'admin' ? <UserAdmin device={device} /> : null}
+    </View>
+  );
+}
+
+function ChangePassword({ device }) {
+  const [oldPassword, setOld] = useState('');
+  const [newPassword, setNew] = useState('');
+  const [again, setAgain] = useState('');
+  const [msg, setMsg] = useState(null);
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (device.backend) {
-      setServerUrl(device.backend.serverUrl || '');
-      setUsername(device.backend.username || 'admin');
-    }
-  }, [device.backend]);
-
-  const doLogin = async () => {
-    const errs = {};
-    const urlErr = validateServerUrl(serverUrl);
-    if (urlErr) errs.serverUrl = urlErr;
-    if (!username.trim()) errs.username = 'Nhập tên đăng nhập';
-    if (!password) errs.password = 'Nhập mật khẩu';
-    setErrors(errs);
-    if (Object.keys(errs).length) return;
+  const submit = async () => {
+    if (newPassword.length < 6) return setMsg({ err: true, text: 'Mật khẩu mới tối thiểu 6 ký tự' });
+    if (newPassword !== again) return setMsg({ err: true, text: 'Nhập lại mật khẩu mới không khớp' });
     setLoading(true);
     try {
-      await device.login(serverUrl, username, password);
-      setPassword('');
+      await device.api('/auth/password', { method: 'POST', body: { oldPassword, newPassword } });
+      setOld(''); setNew(''); setAgain('');
+      setMsg({ err: false, text: 'Đã đổi mật khẩu' });
     } catch (e) {
-      Alert.alert('Đăng nhập thất bại', e.message);
+      setMsg({ err: true, text: e.message });
     } finally {
       setLoading(false);
     }
   };
+  return (
+    <Card title="🔑 Đổi mật khẩu">
+      <Field label="Mật khẩu hiện tại" value={oldPassword} onChangeText={setOld} secureTextEntry />
+      <Field label="Mật khẩu mới (≥ 6 ký tự)" value={newPassword} onChangeText={setNew} secureTextEntry />
+      <Field label="Nhập lại mật khẩu mới" value={again} onChangeText={setAgain} secureTextEntry />
+      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
+      <Button title="Đổi mật khẩu" onPress={submit} loading={loading} disabled={!oldPassword || !newPassword} />
+    </Card>
+  );
+}
 
-  if (device.configured) {
-    return (
-      <Card title="Backend" right={<Tag text={device.wsOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.wsOnline} danger={!device.wsOnline} />}>
-        <Row label="Địa chỉ" sub={b.serverUrl} />
-        <Row label="Tài khoản" sub={device.user ? `${device.user.username} (${device.user.role})` : b.username} />
-        <Row label="MQTT Broker (phía backend)" right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
-        <Row label="ESP32" right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
-        {device.conn.detail ? <Text style={[styles.sub, { color: colors.red }]}>{device.conn.detail}</Text> : null}
-        <View style={{ height: 10 }} />
-        <Button title="Kết nối lại ngay" onPress={device.reconnect} disabled={device.wsOnline} />
-        <Button title="Đăng xuất" variant="danger" onPress={device.logout} />
-        <Text style={styles.sub}>Website cùng dữ liệu: mở {b.serverUrl} trên trình duyệt.</Text>
-      </Card>
-    );
-  }
+// Quản trị viên cấp tài khoản cho người khác (gia đình, bạn cùng nhóm...)
+function UserAdmin({ device }) {
+  const [users, setUsers] = useState([]);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState('user');
+  const [msg, setMsg] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const api = device.api;
+
+  const load = useCallback(() => {
+    api('/auth/users').then((r) => setUsers(r.data)).catch((e) => setMsg({ err: true, text: e.message }));
+  }, [api]);
+  useEffect(() => { load(); }, [load]);
+
+  const create = async () => {
+    setLoading(true);
+    try {
+      await api('/auth/users', { method: 'POST', body: { username: username.trim(), password, role } });
+      setMsg({ err: false, text: `Đã tạo tài khoản ${username.trim()}` });
+      setUsername(''); setPassword('');
+      load();
+    } catch (e) {
+      setMsg({ err: true, text: e.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+  const remove = (name) => {
+    const doIt = async () => {
+      try {
+        await api('/auth/users/' + encodeURIComponent(name), { method: 'DELETE' });
+        load();
+      } catch (e) {
+        setMsg({ err: true, text: e.message });
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Xoá tài khoản ${name}?`)) doIt();
+    } else {
+      Alert.alert('Xoá tài khoản', `Xoá tài khoản ${name}?`, [{ text: 'Huỷ' }, { text: 'Xoá', style: 'destructive', onPress: doIt }]);
+    }
+  };
 
   return (
-    <Card title="Đăng nhập backend">
-      <Text style={[styles.muted, { marginBottom: 10 }]}>Nhập IP máy tính chạy backend (cổng 3000) và tài khoản đăng nhập.</Text>
-      <Field label="Địa chỉ backend" value={serverUrl} onChangeText={(v) => { setServerUrl(v); setErrors((e) => ({ ...e, serverUrl: undefined })); }} error={errors.serverUrl} placeholder="172.20.10.2:3000" keyboardType="url" />
-      <Field label="Tên đăng nhập" value={username} onChangeText={(v) => { setUsername(v); setErrors((e) => ({ ...e, username: undefined })); }} error={errors.username} placeholder="admin" />
-      <Field label="Mật khẩu" value={password} onChangeText={(v) => { setPassword(v); setErrors((e) => ({ ...e, password: undefined })); }} error={errors.password} placeholder="Admin@123" secureTextEntry />
-      <Button title="Đăng nhập" variant="primary" onPress={doLogin} loading={loading} />
-      <Text style={styles.sub}>Token đăng nhập được lưu mã hoá (SecureStore).</Text>
+    <Card title="👥 Quản lý tài khoản" right={<Text style={styles.sub}>{users.length} tài khoản</Text>}>
+      {users.map((x) => (
+        <Row
+          key={x.id}
+          label={x.username}
+          sub={`${x.role === 'admin' ? 'Quản trị' : 'Người dùng'} · tạo ${x.created_at}`}
+          right={x.username === device.user?.username ? <Tag text="BẠN" on /> : (
+            <Pressable onPress={() => remove(x.username)} hitSlop={8}><Text style={{ color: colors.red, fontWeight: '700' }}>Xoá</Text></Pressable>
+          )}
+        />
+      ))}
+      <View style={{ height: 12 }} />
+      <Text style={[styles.rowLabel, { marginBottom: 8 }]}>Cấp tài khoản mới</Text>
+      <Field label="Tên đăng nhập (3–30 ký tự chữ/số/_)" value={username} onChangeText={setUsername} />
+      <Field label="Mật khẩu (≥ 6 ký tự)" value={password} onChangeText={setPassword} secureTextEntry />
+      <Segmented value={role} onChange={setRole} options={[{ label: 'Người dùng', value: 'user' }, { label: 'Quản trị', value: 'admin' }]} />
+      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
+      <Button title="Tạo tài khoản" variant="primary" onPress={create} loading={loading} disabled={!username.trim() || !password} />
     </Card>
   );
 }
