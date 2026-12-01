@@ -1,9 +1,11 @@
 // Tab "Đèn": vòng LED AUTO/ON/OFF và hẹn giờ
 import React, { useEffect, useState } from 'react';
-import { Alert, Text, TextInput, View } from 'react-native';
+import { Alert, Text, View } from 'react-native';
 import { Button, Card, Hint, isAdmin, Row, Segmented, Tag, styles } from '../components/ui';
 import { colors } from '../theme';
 import { validateSchedule } from '../services/validators';
+import OffTimerCard from '../components/OffTimerCard';
+import { TimeWheel } from '../components/WheelPicker';
 
 export default function LightScreen({ device }) {
   const s = device.state;
@@ -45,7 +47,7 @@ export default function LightScreen({ device }) {
 
   return (
     <View>
-      <Card title="💡 Vòng LED" right={<Tag text={s.ringOn ? 'ĐANG SÁNG' : 'TẮT'} on={s.ringOn} />}>
+      <Card title="Vòng LED" right={<Tag text={s.ringOn ? 'ĐANG SÁNG' : 'TẮT'} on={s.ringOn} />}>
         <Segmented
           disabled={disabled}
           value={s.ringMode}
@@ -62,13 +64,19 @@ export default function LightScreen({ device }) {
         ) : null}
       </Card>
 
-      <Card title="⏰ Hẹn giờ" right={<Tag text={s.scheduleEnabled ? 'ĐANG BẬT' : 'ĐANG TẮT'} on={s.scheduleEnabled} />}>
+      <Card title="Lịch bật/tắt hằng ngày" right={<Tag text={s.scheduleEnabled ? 'ĐANG BẬT' : 'ĐANG TẮT'} on={s.scheduleEnabled} />}>
         <Hint style={{ marginBottom: 10 }}>
           {s.scheduleEnabled ? `Đèn sáng từ ${s.scheduleStart} đến ${s.scheduleEnd}.` : 'Đặt giờ bật/tắt đèn mỗi ngày.'}
         </Hint>
-        <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
-          <TimeBox label="Bật lúc" value={start} onChange={(v) => { setEdited(true); setStart(v); }} />
-          <TimeBox label="Tắt lúc" value={end} onChange={(v) => { setEdited(true); setEnd(v); }} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+          <View style={{ flexGrow: 1, flexBasis: 200 }}>
+            <Text style={[styles.sub, { marginBottom: 6 }]}>Bật lúc</Text>
+            <TimeWheel value={start} onChange={(v) => { setEdited(true); setStart(v); }} />
+          </View>
+          <View style={{ flexGrow: 1, flexBasis: 200 }}>
+            <Text style={[styles.sub, { marginBottom: 6 }]}>Tắt lúc</Text>
+            <TimeWheel value={end} onChange={(v) => { setEdited(true); setEnd(v); }} />
+          </View>
         </View>
         <Button title="Lưu lịch hẹn giờ" variant="primary" disabled={disabled} onPress={saveSchedule} />
         <Segmented
@@ -81,33 +89,8 @@ export default function LightScreen({ device }) {
           ]}
         />
       </Card>
-    </View>
-  );
-}
 
-function TimeBox({ label, value, onChange }) {
-  return (
-    <View style={{ flex: 1 }}>
-      <Text style={styles.sub}>{label}</Text>
-      <TextInput
-        value={value}
-        onChangeText={onChange}
-        placeholder="HH:MM"
-        placeholderTextColor={colors.muted}
-        keyboardType="numbers-and-punctuation"
-        maxLength={5}
-        style={{
-          marginTop: 6,
-          borderWidth: 1,
-          borderColor: colors.line,
-          backgroundColor: '#0b1221',
-          color: colors.text,
-          borderRadius: 10,
-          padding: 12,
-          fontSize: 18,
-          textAlign: 'center',
-        }}
-      />
+      <OffTimerCard device={device} field="lightOffAt" name="Đèn" disabled={disabled} />
     </View>
   );
 }

@@ -90,9 +90,9 @@
 
   <!-- LEDs -->
   <rect x="970" y="270" width="260" height="80" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
-  <text x="985" y="294" font-size="15" font-weight="700" fill="#b91c1c">LED đỏ / LED xanh</text>
+  <text x="985" y="294" font-size="15" font-weight="700" fill="#b91c1c">Đèn tín hiệu cổng (đỏ/xanh)</text>
   <text x="985" y="316" font-size="12" fill="#334155">Mỗi LED nối tiếp điện trở 220Ω → GND</text>
-  <text x="985" y="336" font-size="12" fill="#334155">Đỏ = quạt bật · Xanh = quạt tắt</text>
+  <text x="985" y="336" font-size="12" fill="#334155">Xanh = còn chỗ · Đỏ = đầy/báo động</text>
   <line x1="780" y1="286" x2="970" y2="286" stroke="#2563eb" stroke-width="2.5"/>
   <line x1="780" y1="326" x2="970" y2="326" stroke="#2563eb" stroke-width="2.5"/>
 

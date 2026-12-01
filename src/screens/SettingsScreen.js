@@ -6,6 +6,8 @@ import { validateSettings } from '../services/validators';
 import { ConnState } from '../services/mqttService';
 import { DEFAULT_SETTINGS } from '../config';
 import { colors } from '../theme';
+import AppearanceCard from '../components/AppearanceCard';
+import AppOptionsCard from '../components/AppOptionsCard';
 
 const CONN_TEXT = {
   [ConnState.IDLE]: 'Chưa kết nối',
@@ -72,7 +74,7 @@ function MqttSettings({ device }) {
 
       {device.topics ? (
         <Card title="Topic đang dùng">
-          <Text style={styles.muted}>📥 Subscribe: {device.topics.state}{'\n'}📥 Subscribe: {device.topics.status}{'\n'}📥 Subscribe: {device.topics.event}{'\n'}📤 Publish: {device.topics.cmdControl}{'\n'}📤 Publish: {device.topics.cmdSecurity}</Text>
+          <Text style={styles.muted}>Subscribe: {device.topics.state}{'\n'}Subscribe: {device.topics.status}{'\n'}Subscribe: {device.topics.event}{'\n'}Publish: {device.topics.cmdControl}{'\n'}📤 Publish: {device.topics.cmdSecurity}</Text>
         </Card>
       ) : null}
 
@@ -80,17 +82,20 @@ function MqttSettings({ device }) {
   );
 }
 
-export default function SettingsScreen({ device, onModeChange }) {
+export default function SettingsScreen({ device, onModeChange, go }) {
   return (
     <View>
+      <AppearanceCard />
+      <AppOptionsCard go={go} />
+      {isAdmin(device) ? <Text style={{ color: colors.faint, fontSize: 12, fontWeight: '800', letterSpacing: 2.5, marginTop: 4, marginBottom: 8, marginLeft: 6 }}>QUẢN TRỊ HỆ THỐNG</Text> : null}
       {isAdmin(device) ? (
-      <Card title="🔀 Chế độ kết nối" collapsible defaultOpen={device.mode === 'mqtt'}>
+      <Card title="Chế độ kết nối" collapsible defaultOpen={device.mode === 'mqtt'}>
         <Segmented
           value={device.mode}
           onChange={(m) => m !== device.mode && onModeChange(m)}
           options={[
-            { label: '☁️ Cloud', value: 'backend' },
-            { label: '📡 MQTT trực tiếp', value: 'mqtt' },
+            { label: 'Cloud', value: 'backend' },
+            { label: 'MQTT trực tiếp', value: 'mqtt' },
           ]}
         />
         <Hint>
@@ -111,13 +116,8 @@ function AccountSettings({ device }) {
   const u = device.user || {};
   return (
     <View>
-      <Card title="👤 Tài khoản" right={<Tag text={u.role === 'admin' ? 'QUẢN TRỊ' : 'NGƯỜI DÙNG'} on />}>
-        <Row label={u.fullName || u.username || device.backend?.username || '--'} sub={'@' + (u.username || '')} />
-        <View style={{ height: 10 }} />
-        <Button title="Đăng xuất" variant="danger" onPress={device.logout} />
-      </Card>
       {u.role === 'admin' ? (
-        <Card title="🔌 Kết nối hệ thống" collapsible defaultOpen={false}>
+        <Card title="Kết nối hệ thống" collapsible defaultOpen={false}>
           <Row label="Máy chủ" sub={device.backend?.serverUrl} right={<Tag text={device.apiOnline ? 'OK' : 'LỖI'} on={device.apiOnline} danger={!device.apiOnline} />} />
           <Row label="MQTT Broker (realtime)" sub={device.conn.detail || 'EMQX Cloud · wss 8084 · tài khoản chỉ đọc'} right={<Tag text={device.brokerOnline ? 'OK' : 'LỖI'} on={device.brokerOnline} danger={!device.brokerOnline} />} />
           <Row label="ESP32" right={<Tag text={device.deviceOnline ? 'ONLINE' : 'OFFLINE'} on={device.deviceOnline} danger={!device.deviceOnline} />} />
@@ -125,15 +125,14 @@ function AccountSettings({ device }) {
           <Button title="Kết nối lại ngay" onPress={device.reconnect} disabled={device.brokerOnline && device.apiOnline} />
         </Card>
       ) : null}
-      <EditName device={device} />
-      <ChangePassword device={device} />
+      {u.role === 'admin' ? <ResetRequests device={device} /> : null}
       {u.role === 'admin' ? <UserAdmin device={device} /> : null}
     </View>
   );
 }
 
 // Họ tên hiển thị trên OLED ("XIN CHÀO ...") và lịch sử ra vào khi quẹt thẻ
-function EditName({ device }) {
+export function EditName({ device, collapsible = true }) {
   const [name, setName] = useState(device.user?.fullName || '');
   const [msg, setMsg] = useState(null);
   useEffect(() => { setName(device.user?.fullName || ''); }, [device.user?.fullName]);
@@ -148,7 +147,7 @@ function EditName({ device }) {
     }
   };
   return (
-    <Card title="🪪 Họ tên" collapsible defaultOpen={false}>
+    <Card title="Họ tên" collapsible={collapsible} defaultOpen={false}>
       <Field label="Hiện khi bạn quẹt thẻ" value={name} onChangeText={setName} autoCapitalize="words" />
       {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
       <Button title="Lưu họ tên" onPress={save} disabled={!name.trim() || name.trim() === device.user?.fullName} />
@@ -156,7 +155,74 @@ function EditName({ device }) {
   );
 }
 
-function ChangePassword({ device }) {
+// Email / SĐT dùng để tự lấy lại mật khẩu khi quên
+export function EditContact({ device, collapsible = true }) {
+  const [email, setEmail] = useState(device.user?.email || '');
+  const [phone, setPhone] = useState(device.user?.phone || '');
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { setEmail(device.user?.email || ''); setPhone(device.user?.phone || ''); }, [device.user?.email, device.user?.phone]);
+  const missing = !device.user?.email && !device.user?.phone;
+  const save = async () => {
+    setMsg(null);
+    try {
+      await device.api('/auth/me', { method: 'PATCH', body: { email: email.trim(), phone: phone.trim() } });
+      setMsg({ err: false, text: 'Đã lưu thông tin liên hệ' });
+      device.reconnect();
+    } catch (e) {
+      setMsg({ err: true, text: e.message });
+    }
+  };
+  return (
+    <Card title="Email & số điện thoại" collapsible={collapsible} defaultOpen={missing} right={missing ? <Tag text="CHƯA CÓ" danger /> : null}>
+      <Hint style={{ marginBottom: 10 }}>Dùng để nhận mã khi bạn quên mật khẩu.</Hint>
+      <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" placeholder="VD: ban@gmail.com" />
+      <Field label="Số điện thoại" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="VD: 0912345678" />
+      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
+      <Button title="Lưu liên hệ" onPress={save} disabled={!email.trim() && !phone.trim()} />
+    </Card>
+  );
+}
+
+// Admin: yêu cầu quên mật khẩu chưa gửi được mã tự động (người dùng dùng SĐT hoặc chưa cấu hình email)
+//   Bấm "Tạo mã" -> hiện mã 6 số -> nhắn cho người dùng qua SMS/Zalo theo SĐT đã đăng ký
+function ResetRequests({ device }) {
+  const [rows, setRows] = useState([]);
+  const [codes, setCodes] = useState({});
+  const [err, setErr] = useState('');
+  const load = () => device.api('/auth/resets').then((r) => setRows(r.data || [])).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, [device.pendingResets]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!rows.length && !Object.keys(codes).length) return null;
+  const makeCode = async (r) => {
+    setErr('');
+    try {
+      const x = await device.api('/auth/resets/' + r.id + '/code', { method: 'POST' });
+      setCodes((c) => ({ ...c, [r.id]: { ...r, code: x.code } }));
+      setRows((list) => list.filter((y) => y.id !== r.id));
+    } catch (e) { setErr(e.message); }
+  };
+  const dismiss = async (r) => {
+    try { await device.api('/auth/resets/' + r.id, { method: 'DELETE' }); load(); } catch (e) { setErr(e.message); }
+  };
+  return (
+    <Card title="Yêu cầu quên mật khẩu" right={rows.length ? <Tag text={rows.length + ' CHỜ'} danger /> : null}>
+      {rows.map((r) => (
+        <Row key={r.id} label={(r.fullName || r.username) + ' · @' + r.username}
+          sub={(r.channel === 'phone' ? 'SĐT ' : 'Email ') + r.contact + ' · ' + r.createdAt}
+          right={<View style={{ flexDirection: 'row', gap: 14 }}><Link text="Tạo mã" onPress={() => makeCode(r)} /><Link text="Bỏ qua" danger onPress={() => dismiss(r)} /></View>} />
+      ))}
+      {Object.values(codes).map((c) => (
+        <View key={c.id} style={{ backgroundColor: colors.accentSoft, borderRadius: 14, padding: 14, marginTop: 10 }}>
+          <Text style={{ color: colors.muted, fontSize: 12.5 }}>Mã cho @{c.username} — nhắn tới {c.phone || c.contact}{c.email ? ' / ' + c.email : ''}</Text>
+          <Text selectable style={{ color: colors.text, fontSize: 30, fontWeight: '800', letterSpacing: 8, marginTop: 4 }}>{c.code}</Text>
+          <Text style={{ color: colors.muted, fontSize: 12 }}>Hiệu lực 15 phút · mã chỉ hiện 1 lần</Text>
+        </View>
+      ))}
+      {err ? <Text style={{ color: colors.red, marginTop: 8 }}>{err}</Text> : null}
+    </Card>
+  );
+}
+
+export function ChangePassword({ device, collapsible = true }) {
   const [oldPassword, setOld] = useState('');
   const [newPassword, setNew] = useState('');
   const [again, setAgain] = useState('');
@@ -177,7 +243,7 @@ function ChangePassword({ device }) {
     }
   };
   return (
-    <Card title="🔑 Đổi mật khẩu" collapsible defaultOpen={false}>
+    <Card title="Đổi mật khẩu" collapsible={collapsible} defaultOpen={false}>
       <Field label="Mật khẩu hiện tại" value={oldPassword} onChangeText={setOld} secureTextEntry />
       <Field label="Mật khẩu mới (≥ 6 ký tự)" value={newPassword} onChangeText={setNew} secureTextEntry />
       <Field label="Nhập lại mật khẩu mới" value={again} onChangeText={setAgain} secureTextEntry />
@@ -202,6 +268,8 @@ function confirmAction(title, message, onYes) {
 function UserAdmin({ device }) {
   const [users, setUsers] = useState([]);
   const [msg, setMsg] = useState(null);
+  const [resetFor, setResetFor] = useState(null); // username đang đặt lại mật khẩu
+  const [newPass, setNewPass] = useState('');
   const api = device.api;
   const setPendingCount = device.setPendingCount;
 
@@ -236,23 +304,23 @@ function UserAdmin({ device }) {
 
   return (
     <View>
-      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.err ? '⚠ ' : '✓ '}{msg.text}</Text> : null}
+      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
 
-      <Card title="📥 Yêu cầu đăng ký" right={<Tag text={`${pending.length} chờ duyệt`} on={!pending.length} danger={pending.length > 0} />}>
+      <Card title="Yêu cầu đăng ký" right={<Tag text={`${pending.length} chờ duyệt`} on={!pending.length} danger={pending.length > 0} />}>
         {pending.length === 0 ? (
           <Text style={styles.muted}>Không có yêu cầu nào đang chờ.</Text>
         ) : (
           pending.map((u) => (
-            <View key={u.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
+            <View key={u.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
               <Text style={styles.rowLabel}>{u.fullName || u.username}</Text>
               <Text style={styles.sub}>@{u.username} · gửi lúc {u.createdAt}</Text>
-              {u.note ? <Text style={[styles.muted, { marginTop: 4 }]}>💬 {u.note}</Text> : null}
+              {u.note ? <Text style={[styles.muted, { marginTop: 4 }]}>“{u.note}”</Text> : null}
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                 <View style={{ flex: 1 }}>
-                  <Button title="✓ Duyệt" variant="primary" onPress={() => patch(u, { status: 'active' }, `Đã duyệt ${u.username} — có thể đăng nhập`)} />
+                  <Button title="Duyệt" variant="primary" onPress={() => patch(u, { status: 'active' }, `Đã duyệt ${u.username} — có thể đăng nhập`)} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Button title="✕ Từ chối" variant="danger" onPress={() => remove(u, 'Từ chối và xoá yêu cầu đăng ký?', `Đã từ chối ${u.username}`)} />
+                  <Button title="Từ chối" variant="danger" onPress={() => remove(u, 'Từ chối và xoá yêu cầu đăng ký?', `Đã từ chối ${u.username}`)} />
                 </View>
               </View>
             </View>
@@ -260,11 +328,11 @@ function UserAdmin({ device }) {
         )}
       </Card>
 
-      <Card title="👥 Danh sách tài khoản" right={<Text style={styles.sub}>{others.length}</Text>} collapsible defaultOpen={false}>
+      <Card square title="Danh sách tài khoản" right={<Text style={styles.sub}>{others.length}</Text>} collapsible defaultOpen={false}>
         {others.map((u) => {
           const isMe = u.username === me;
           return (
-            <View key={u.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
+            <View key={u.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.rowLabel}>{u.fullName || u.username}{isMe ? ' (bạn)' : ''}</Text>
@@ -286,7 +354,22 @@ function UserAdmin({ device }) {
                     danger={u.status !== 'disabled'}
                     onPress={() => patch(u, { status: u.status === 'disabled' ? 'active' : 'disabled' }, (u.status === 'disabled' ? 'Đã mở khoá ' : 'Đã khoá ') + u.username)}
                   />
+                  <Link text="Đặt lại mật khẩu" onPress={() => setResetFor(resetFor === u.username ? null : u.username)} />
                   <Link text="Xoá" danger onPress={() => remove(u, 'Xoá tài khoản?', 'Đã xoá ' + u.username)} />
+                </View>
+              ) : null}
+              <Text style={[styles.sub, { marginTop: 4 }]}>
+                {u.email || u.phone ? [u.email, u.phone].filter(Boolean).join(' · ') : 'Chưa khai báo email/SĐT — không tự lấy lại mật khẩu được'}
+              </Text>
+              {resetFor === u.username ? (
+                <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-end', marginTop: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <Field label={`Mật khẩu mới cho @${u.username} (≥ 6 ký tự)`} value={newPass} onChangeText={setNewPass} secureTextEntry />
+                  </View>
+                  <View style={{ width: 110, marginBottom: 0 }}>
+                    <Button title="Lưu" variant="primary" disabled={newPass.length < 6}
+                      onPress={() => patch(u, { password: newPass }, `Đã đặt lại mật khẩu cho ${u.username} — báo mật khẩu mới cho họ`).then(() => { setResetFor(null); setNewPass(''); })} />
+                  </View>
                 </View>
               ) : null}
             </View>
@@ -332,11 +415,11 @@ function CreateUser({ device, onCreated }) {
   };
 
   return (
-    <Card title="➕ Tạo tài khoản mới" collapsible defaultOpen={false}>
+    <Card title="Tạo tài khoản mới" collapsible defaultOpen={false}>
       <Field label="Họ tên" value={fullName} onChangeText={setFullName} />
       <Field label="Tên đăng nhập (3–30 ký tự chữ/số/_)" value={username} onChangeText={setUsername} />
       <Field label="Mật khẩu (≥ 6 ký tự)" value={password} onChangeText={setPassword} secureTextEntry />
-      <Segmented value={role} onChange={setRole} options={[{ label: '👤 Người dùng', value: 'client' }, { label: '🛡 Quản trị', value: 'admin' }]} />
+      <Segmented value={role} onChange={setRole} options={[{ label: 'Người dùng', value: 'client' }, { label: 'Quản trị', value: 'admin' }]} />
       {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
       <Button title="Tạo tài khoản" variant="primary" onPress={create} loading={loading} disabled={!username.trim() || !password} />
     </Card>
@@ -345,13 +428,13 @@ function CreateUser({ device, onCreated }) {
 
 function LogsCard({ device }) {
   return (
-    <Card title="📋 Nhật ký hệ thống" right={<Text style={styles.sub}>{device.logs.length}</Text>} collapsible defaultOpen={device.mode === 'mqtt'}>
+    <Card square title="Nhật ký hệ thống" right={<Text style={styles.sub}>{device.logs.length}</Text>} collapsible defaultOpen={device.mode === 'mqtt'}>
         {device.logs.length === 0 ? (
           <Text style={styles.muted}>Chưa có sự kiện.</Text>
         ) : (
           device.logs.map((l) => (
-            <View key={l.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
-              <Text style={{ color: '#70809c', fontSize: 12, width: 62 }}>{l.time}</Text>
+            <View key={l.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+              <Text style={{ color: colors.faint, fontSize: 12, width: 62 }}>{l.time}</Text>
               <View style={{ flex: 1 }}>
                 <Text style={{ color: l.cat === 'LOI' || l.cat === 'BAO_DONG' ? colors.red : colors.cyan, fontSize: 10, fontWeight: '700' }}>{l.cat}</Text>
                 <Text style={{ color: colors.text, fontSize: 13 }}>{l.msg}</Text>
@@ -378,9 +461,9 @@ function Field({ label, error, ...props }) {
           marginTop: 5,
           borderWidth: 1,
           borderColor: error ? colors.red : colors.line,
-          backgroundColor: '#0b1221',
+          backgroundColor: colors.sunken,
           color: colors.text,
-          borderRadius: 10,
+          borderRadius: 12,
           padding: 12,
           fontSize: 15,
         }}

@@ -29,6 +29,8 @@ export function useBackendDevice() {
   const [user, setUser] = useState(null);
   const [pendingCount, setPendingCount] = useState(0); // admin: số yêu cầu đăng ký chờ duyệt
   const [pendingCards, setPendingCards] = useState(0); // admin: số thẻ chờ duyệt
+  const [pendingResets, setPendingResets] = useState(0);
+  const [unreadNotifs, setUnreadNotifs] = useState(0); // số thông báo chưa đọc // admin: số yêu cầu quên mật khẩu chờ gửi mã
   const [apiOk, setApiOk] = useState(false);
   const [apiDetail, setApiDetail] = useState('');
   const [conn, setConn] = useState({ state: ConnState.IDLE, detail: '' });
@@ -163,7 +165,7 @@ export function useBackendDevice() {
     if (!cfg?.token) return;
     // Kiểm tra định kỳ: máy chủ còn sống, tài khoản còn hiệu lực (bị khoá -> đăng xuất), số yêu cầu chờ duyệt
     const id = setInterval(() => {
-      api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); }).catch(() => {});
+      api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
     }, API_CHECK_MS);
     return () => clearInterval(id);
   }, [cfg, api]);
@@ -214,7 +216,7 @@ export function useBackendDevice() {
     mode: 'backend',
     endpointLabel: cfg?.serverUrl || '',
     configured: !!cfg?.token,
-    backend: cfg, user, pendingCount, setPendingCount, pendingCards, login, logout: () => logout(), api,
+    backend: cfg, user, pendingCount, setPendingCount, pendingCards, pendingResets, unreadNotifs, setUnreadNotifs, login, logout: () => logout(), api,
     apiOnline: apiOk, apiDetail,
     conn, brokerOnline, deviceOnline, deviceStatus,
     topics, settings: null,
@@ -224,7 +226,7 @@ export function useBackendDevice() {
     reconnect: () => {
       mq.reconnectNow();
       if (cfgRef.current?.token) {
-        api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); }).catch(() => {});
+        api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
       }
     },
   };

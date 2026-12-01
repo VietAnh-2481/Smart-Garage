@@ -39,9 +39,9 @@ router.post('/state', async (req, res) => {
     [JSON.stringify(s)]
   );
   await query(
-    `INSERT INTO telemetry (temp, hum, fan, mode, armed, alarm, ring_on, motion, door) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    `INSERT INTO telemetry (temp, hum, fan, mode, armed, alarm, ring_on, motion, door, slot) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [num(s.temp), num(s.hum), bool(s.fan), String(s.mode), bool(s.armed), bool(s.alarm), bool(s.ringOn), bool(s.motion),
-     typeof s.door === 'string' ? s.door.slice(0, 10) : null]
+     typeof s.door === 'string' ? s.door.slice(0, 10) : null, bool(s.slot)]
   );
   res.json({ ok: true });
 });

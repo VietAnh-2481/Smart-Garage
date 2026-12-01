@@ -73,6 +73,18 @@ export function parseDeviceState(text) {
     // Cửa gara (servo): OPEN / CLOSED / OPENING / CLOSING. Firmware cũ không có -> null
     door: oneOf(raw.door, ['OPEN', 'CLOSED', 'OPENING', 'CLOSING'], null),
     doorAngle: num(raw.doorAngle),
+    // Chỗ đỗ xe P1 (cảm biến hồng ngoại): true = có xe, false = trống, null = firmware cũ
+    slot: typeof raw.slot === 'boolean' ? raw.slot : null,
+    // Lối vào (cảm biến IR MH ở khe cửa): true = có xe/vật đang ở cửa
+    gate: typeof raw.gate === 'boolean' ? raw.gate : null,
+    slotSince: num(raw.slotSince), // giờ xe vào (Unix giây), 0 = chưa đồng bộ giờ
+    // Chỗ P2 (tracker thứ 2) + tổng số chỗ trống. Firmware cũ chỉ có 1 chỗ -> slot2 = null
+    slot2: typeof raw.slot2 === 'boolean' ? raw.slot2 : null,
+    slot2Since: num(raw.slot2Since),
+    slotsTotal: num(raw.slotsTotal) ?? (typeof raw.slot2 === 'boolean' ? 2 : 1),
+    slotsFree: num(raw.slotsFree) ?? ((raw.slot === false ? 1 : 0) + (raw.slot2 === false ? 1 : 0)),
+    fanOffAt: num(raw.fanOffAt) || 0,   // hẹn tắt quạt (Unix giây), 0 = không hẹn
+    lightOffAt: num(raw.lightOffAt) || 0, // hẹn tắt đèn
     doorAutoCloseSec: num(raw.doorAutoCloseSec),
     ip: str(raw.ip),
   };

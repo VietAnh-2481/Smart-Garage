@@ -18,7 +18,7 @@ const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'Admin@123';
 const DEVICE_KEY = process.env.DEVICE_KEY || '';
 const RUN = Date.now().toString(36).slice(-5);           // hậu tố để không trùng giữa các lần chạy
-const CLIENT = { username: 'tc_client_' + RUN, password: 'Test@123', fullName: 'Test Client' };
+const CLIENT = { username: 'tc_client_' + RUN, password: 'Test@123', fullName: 'Test Client', phone: '09' + String(Date.now()).slice(-8) };
 const TEST_UID = 'FE ' + RUN.toUpperCase().replace(/[^0-9A-F]/g, '0').padEnd(4, '0').slice(0, 2) + ' 00 01';
 let adminToken, clientToken;
 
@@ -143,6 +143,84 @@ test('TC-API-012 client registers a card and only admin can approve it', async (
 test('TC-API-013 invalid card UID is rejected', async () => {
   const r = await call('/cards', { method: 'POST', token: clientToken, body: { uid: 'XYZ' } });
   assert.strictEqual(r.status, 400);
+});
+
+// ---------------- Quên mật khẩu ----------------
+test('TC-API-018 registration requires an email or phone number', async () => {
+  const r = await call('/auth/register', { method: 'POST', body: { username: 'tc_nocontact_' + RUN, password: 'Test@123', fullName: 'X' } });
+  assert.strictEqual(r.status, 400);
+  const f = await call('/auth/forgot', { method: 'POST', body: { contact: '0999' + String(Date.now()).slice(-6) } });
+  assert.strictEqual(f.status, 404, 'email/SĐT không thuộc tài khoản nào phải báo rõ');
+});
+
+test('TC-API-019 forgot password by phone: admin issues code, wrong code rejected, right code resets', async () => {
+  const f = await call('/auth/forgot', { method: 'POST', body: { contact: CLIENT.phone } });
+  assert.strictEqual(f.status, 200);
+  assert.strictEqual(f.body.delivery, 'admin');
+  const list = await call('/auth/resets', { token: adminToken });
+  const req = (list.body.data || []).find((x) => x.username === CLIENT.username);
+  assert.ok(req, 'yêu cầu hiện cho admin');
+  const g = await call('/auth/resets/' + req.id + '/code', { method: 'POST', token: adminToken });
+  assert.match(g.body.code, /^\d{6}$/);
+  const wrong = g.body.code === '000000' ? '111111' : '000000';
+  const bad = await call('/auth/reset', { method: 'POST', body: { contact: CLIENT.phone, code: wrong, newPassword: 'NewPass@1' } });
+  assert.strictEqual(bad.status, 400);
+  const ok = await call('/auth/reset', { method: 'POST', body: { contact: CLIENT.phone, code: g.body.code, newPassword: 'NewPass@1' } });
+  assert.strictEqual(ok.status, 200);
+  const login = await call('/auth/login', { method: 'POST', body: { username: CLIENT.username, password: 'NewPass@1' } });
+  assert.strictEqual(login.status, 200);
+  clientToken = login.body.token;
+});
+
+test('TC-API-020 client only sees their own commands and card events', async () => {
+  const c = await call('/devices/esp32/commands?limit=100', { token: clientToken });
+  assert.strictEqual(c.status, 200);
+  assert.strictEqual(c.body.scope, 'mine');
+  assert.ok(c.body.data.every((x) => x.username === CLIENT.username));
+  const e = await call('/devices/esp32/events?limit=100', { token: clientToken });
+  assert.strictEqual(e.body.scope, 'mine');
+  const a = await call('/devices/esp32/commands?limit=5', { token: adminToken });
+  assert.strictEqual(a.body.scope, 'all');
+});
+
+test('TC-API-021 parking reservation: book, overlap rejected, cancel', async () => {
+  const start = Date.now() + 13 * 86400000 + Math.floor(Math.random() * 3600000); // xa trong tương lai để không đụng lịch thật
+  const body = { startAt: start, endAt: start + 3600000, plate: '59A-TEST' };
+  const a = await call('/reservations', { method: 'POST', token: clientToken, body });
+  assert.strictEqual(a.status, 201);
+  const b = await call('/reservations', { method: 'POST', token: adminToken, body: { ...body, startAt: start + 1800000, endAt: start + 5400000 } });
+  assert.strictEqual(b.status, 409, 'trùng giờ phải bị từ chối');
+  const list = await call('/reservations', { token: adminToken });
+  assert.ok(list.body.data.some((r) => r.id === a.body.id));
+  const other = await call('/reservations', { token: clientToken });
+  assert.ok(other.body.data.find((r) => r.id === a.body.id).mine);
+  const d = await call('/reservations/' + a.body.id, { method: 'DELETE', token: clientToken });
+  assert.strictEqual(d.status, 200);
+});
+
+test('TC-API-022 timer command validation (fanOffAt)', async () => {
+  const bad = await call('/devices/esp32/control', { method: 'POST', token: adminToken, body: { fanOffAt: 123 } });
+  assert.strictEqual(bad.status, 400);
+});
+
+test('TC-API-023 notifications are scoped: admin gets admin feed, client gets personal feed', async () => {
+  const a = await call('/notifications', { token: adminToken });
+  assert.strictEqual(a.status, 200);
+  assert.strictEqual(a.body.scope, 'admin');
+  const c = await call('/notifications', { token: clientToken });
+  assert.strictEqual(c.body.scope, 'user');
+  assert.ok(c.body.data.every((n) => n.category !== 'action'), 'người dùng không thấy mục "Cần xử lý" của admin');
+  const r = await call('/notifications/read', { method: 'POST', token: clientToken });
+  assert.strictEqual(r.status, 200);
+});
+
+test('TC-API-024 only admin can change the garage address shown on the map', async () => {
+  const g = await call('/settings/location', { token: clientToken });
+  assert.strictEqual(g.status, 200);
+  const deny = await call('/settings/location', { method: 'PUT', token: clientToken, body: { address: 'x' } });
+  assert.strictEqual(deny.status, 403);
+  const bad = await call('/settings/location', { method: 'PUT', token: adminToken, body: { address: 'x', lat: 999 } });
+  assert.strictEqual(bad.status, 400);
 });
 
 // ---------------- Khoá tài khoản ----------------

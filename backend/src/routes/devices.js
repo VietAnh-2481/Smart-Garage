@@ -43,28 +43,40 @@ router.get('/esp32/mqtt-config', (req, res) => {
 // GET /api/v1/devices/esp32/telemetry?limit=100 — lịch sử cảm biến (mới nhất trước)
 router.get('/esp32/telemetry', async (req, res) => {
   const rows = await query(
-    `SELECT id, ${TS}, temp, hum, fan, mode, armed, alarm, ring_on, motion, door FROM telemetry ORDER BY id DESC LIMIT $1`,
+    `SELECT id, ${TS}, temp, hum, fan, mode, armed, alarm, ring_on, motion, door, slot FROM telemetry ORDER BY id DESC LIMIT $1`,
     [limitOf(req.query.limit, 100, 1000)]
   );
   res.json({ ok: true, count: rows.length, data: rows });
 });
 
 // GET /api/v1/devices/esp32/events?limit=50&type=RFID
+//   Admin: xem toàn bộ nhật ký. Người dùng (client): chỉ thấy lượt quẹt thẻ của THẺ MÌNH.
 router.get('/esp32/events', async (req, res) => {
   const limit = limitOf(req.query.limit, 50, 500);
-  const rows = req.query.type
-    ? await query(`SELECT id, ${TS}, type, msg FROM events WHERE type = $1 ORDER BY id DESC LIMIT $2`, [String(req.query.type), limit])
-    : await query(`SELECT id, ${TS}, type, msg FROM events ORDER BY id DESC LIMIT $1`, [limit]);
-  res.json({ ok: true, count: rows.length, data: rows });
+  const where = [];
+  const args = [];
+  if (req.query.type) { args.push(String(req.query.type)); where.push(`type = $${args.length}`); }
+  if (req.user.role !== 'admin') {
+    args.push(req.user.id);
+    where.push(`uid IS NOT NULL AND uid IN (SELECT uid FROM cards WHERE owner_id = $${args.length})`);
+  }
+  args.push(limit);
+  const rows = await query(
+    `SELECT id, ${TS}, type, msg FROM events ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT $${args.length}`,
+    args
+  );
+  res.json({ ok: true, count: rows.length, data: rows, scope: req.user.role === 'admin' ? 'all' : 'mine' });
 });
 
 // GET /api/v1/devices/esp32/commands?limit=50 — lịch sử lệnh
+//   Admin: lệnh của mọi người. Người dùng: chỉ lệnh do chính mình gửi.
 router.get('/esp32/commands', async (req, res) => {
-  const rows = await query(
-    `SELECT id, ${TS}, username, topic, payload, status, error FROM commands ORDER BY id DESC LIMIT $1`,
-    [limitOf(req.query.limit, 50, 500)]
-  );
-  res.json({ ok: true, count: rows.length, data: rows });
+  const limit = limitOf(req.query.limit, 50, 500);
+  const rows = req.user.role === 'admin'
+    ? await query(`SELECT id, ${TS}, username, topic, payload, status, error FROM commands ORDER BY id DESC LIMIT $1`, [limit])
+    : await query(`SELECT id, ${TS}, username, topic, payload, status, error FROM commands WHERE username = $1 ORDER BY id DESC LIMIT $2`,
+        [req.user.username, limit]);
+  res.json({ ok: true, count: rows.length, data: rows, scope: req.user.role === 'admin' ? 'all' : 'mine' });
 });
 
 // GET /api/v1/devices/esp32/stats — thống kê 24 giờ

@@ -1,13 +1,15 @@
 // =====================================================================
-// ui.js — Các khối giao diện dùng chung cho mọi màn hình.
-//   Card     : thẻ nội dung, hiện dần khi mở màn hình; có thể thu gọn (collapsible)
-//   Button   : nút có hiệu ứng nhún khi bấm
-//   Hint     : 1 dòng gợi ý ngắn cho người dùng
+// ui.js — Các khối giao diện dùng chung (tông sáng).
+//   Card     : thẻ nội dung, hiện dần; collapsible = bấm tiêu đề để mở/thu gọn;
+//              square = góc gần vuông (dùng cho bảng/danh sách), mặc định bo 14 px
+//   Button   : primary (màu nhấn) · normal (viền) · danger (chữ đỏ); nhún nhẹ khi bấm
+//   Hint     : 1 dòng gợi ý ngắn
 //   isAdmin  : người đang dùng có quyền xem chi tiết kỹ thuật không
 // =====================================================================
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, LayoutAnimation, Platform, Pressable, StyleSheet, Switch, Text, UIManager, View } from 'react-native';
-import { colors } from '../theme';
+import { colors, radius } from '../theme';
+import { tr } from '../i18n';
 
 const NATIVE = Platform.OS !== 'web';
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -22,40 +24,98 @@ export const isAdmin = (device) => device?.mode === 'mqtt' || device?.user?.role
 export function FadeIn({ children, delay = 0, style }) {
   const a = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    Animated.timing(a, { toValue: 1, duration: 320, delay, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }).start();
+    Animated.timing(a, { toValue: 1, duration: 280, delay, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }).start();
   }, [a, delay]);
   return (
-    <Animated.View style={[style, { opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }] }]}>
+    <Animated.View style={[style, { opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>
       {children}
     </Animated.View>
   );
 }
 
-// Thẻ nội dung. collapsible: bấm tiêu đề để mở/thu gọn (mũi tên xoay mượt)
-export function Card({ title, right, children, style, collapsible = false, defaultOpen = true }) {
+// Rê chuột vào (máy tính): khối nổi nhẹ lên + bóng đổ + một vệt sáng lướt qua.
+// Điện thoại không có rê chuột nên không ảnh hưởng.
+export function HoverLift({ children, style, outerStyle, lift = 5, disabled = false }) {
+  const v = useRef(new Animated.Value(0)).current;
+  const shine = useRef(new Animated.Value(0)).current;
+  const [w, setW] = useState(260);
+  const [hover, setHover] = useState(false);
+  const enter = () => {
+    if (disabled) return;
+    setHover(true);
+    Animated.spring(v, { toValue: 1, speed: 18, bounciness: 7, useNativeDriver: NATIVE }).start();
+    shine.setValue(0);
+    Animated.timing(shine, { toValue: 1, duration: 750, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }).start();
+  };
+  const leave = () => {
+    setHover(false);
+    Animated.spring(v, { toValue: 0, speed: 18, bounciness: 4, useNativeDriver: NATIVE }).start();
+  };
+  return (
+    <Pressable onHoverIn={enter} onHoverOut={leave} style={[{ cursor: 'auto' }, outerStyle]}>
+      <Animated.View
+        onLayout={(e) => setW(e.nativeEvent.layout.width)}
+        style={[style, { overflow: 'hidden', transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -lift] }) }, { scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.012] }) }] },
+          hover && styles.hoverShadow]}
+      >
+        {children}
+        <Animated.View pointerEvents="none" style={[styles.shine, {
+          opacity: shine.interpolate({ inputRange: [0, 0.15, 0.85, 1], outputRange: [0, 1, 1, 0] }),
+          transform: [{ translateX: shine.interpolate({ inputRange: [0, 1], outputRange: [-140, w + 80] }) }, { rotate: '18deg' }],
+        }]} />
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+// Thẻ nội dung (rê chuột: nổi nhẹ + lướt sáng)
+export function Card({ title, right, children, style, collapsible = false, defaultOpen = true, square = false }) {
   const [open, setOpen] = useState(!collapsible || defaultOpen);
-  const rot = useRef(new Animated.Value(open ? 1 : 0)).current;
   const toggle = () => {
     if (NATIVE) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    Animated.timing(rot, { toValue: open ? 0 : 1, duration: 200, useNativeDriver: NATIVE }).start();
     setOpen((v) => !v);
   };
   const head = (title || right) && (
     <View style={[styles.cardHead, !open && { marginBottom: 0 }]}>
-      {title ? <Text style={styles.cardTitle}>{title}</Text> : <View />}
+      {title ? (
+        <View style={{ flexShrink: 1 }}>
+          <Text style={styles.cardTitle}>{title}</Text>
+        </View>
+      ) : <View />}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         {right}
-        {collapsible ? (
-          <Animated.Text style={[styles.chevron, { transform: [{ rotate: rot.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '180deg'] }) }] }]}>⌄</Animated.Text>
-        ) : null}
+        {collapsible ? <FlipPill open={open} /> : null}
       </View>
     </View>
   );
   return (
-    <FadeIn style={[styles.card, style]}>
-      {collapsible ? <Pressable onPress={toggle} hitSlop={6}>{head}</Pressable> : head}
-      {open ? <View>{children}</View> : null}
+    <FadeIn style={{ marginBottom: (StyleSheet.flatten(style)?.marginBottom ?? 16) }}>
+      <HoverLift lift={3} style={[styles.card, square && styles.cardSquare, style, { marginBottom: 0 }]}>
+        {collapsible ? <Pressable onPress={toggle} hitSlop={6}>{head}</Pressable> : head}
+        {open ? <FadeIn>{children}</FadeIn> : null}
+      </HoverLift>
     </FadeIn>
+  );
+}
+
+// Viên "Xem thêm / Thu gọn": khi bấm lật ngược theo chiều dọc (như lật thẻ) rồi hiện chữ mới
+export function FlipPill({ open }) {
+  const flip = useRef(new Animated.Value(open ? 1 : 0)).current;
+  const [shown, setShown] = useState(open);
+  useEffect(() => {
+    if (shown === open) return;
+    Animated.timing(flip, { toValue: 0.5, duration: 140, easing: Easing.in(Easing.quad), useNativeDriver: NATIVE }).start(() => {
+      setShown(open);
+      flip.setValue(0.5);
+      Animated.timing(flip, { toValue: open ? 1 : 0, duration: 160, easing: Easing.out(Easing.back(2)), useNativeDriver: NATIVE }).start();
+    });
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rotateX = flip.interpolate({ inputRange: [0, 0.5, 1], outputRange: ['0deg', '90deg', '0deg'] });
+  return (
+    <Animated.View style={[styles.pill, shown && styles.pillOpen, { transform: [{ perspective: 400 }, { rotateX }] }]}>
+      <Text style={[styles.pillText, shown && { color: colors.muted }]}>{shown ? tr('Thu gọn') : tr('Xem thêm')}</Text>
+      <View style={[styles.pillArrow, shown && { transform: [{ scaleY: -1 }], borderTopColor: colors.muted }]} />
+    </Animated.View>
   );
 }
 
@@ -64,25 +124,23 @@ export function Hint({ children, style }) {
   return <Text style={[styles.hint, style]}>{children}</Text>;
 }
 
-// Nhãn nhỏ kiểu "ĐANG BẬT" / "TẮT"
+// Nhãn trạng thái nhỏ: chấm màu + chữ
 export function Tag({ text, on = true, danger = false }) {
-  const bg = danger ? '#421d2a' : on ? '#12382f' : '#2a3041';
-  const fg = danger ? '#ffabb6' : on ? '#75e6bd' : '#9aa9c4';
+  const fg = danger ? colors.red : on ? colors.green : colors.muted;
+  const bg = danger ? colors.redSoft : on ? colors.greenSoft : colors.sunken;
   return (
     <View style={[styles.tag, { backgroundColor: bg }]}>
+      <View style={[styles.tagDot, { backgroundColor: fg }]} />
       <Text style={[styles.tagText, { color: fg }]}>{text}</Text>
     </View>
   );
 }
 
-// Ô số liệu lớn (nhiệt độ, độ ẩm...)
-export function Metric({ label, value, unit, sub, color = colors.text, icon }) {
+// Ô số liệu (góc gần vuông, số to)
+export function Metric({ label, value, unit, sub, color = colors.text }) {
   return (
     <FadeIn style={styles.metric}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={styles.metricLabel}>{label}</Text>
-        {icon ? <Text style={{ fontSize: 16 }}>{icon}</Text> : null}
-      </View>
+      <Text style={styles.metricLabel}>{label}</Text>
       <Text style={[styles.metricValue, { color }]}>
         {value}
         {unit ? <Text style={styles.metricUnit}> {unit}</Text> : null}
@@ -92,10 +150,10 @@ export function Metric({ label, value, unit, sub, color = colors.text, icon }) {
   );
 }
 
-// Nhóm nút chọn 1 trong nhiều (AUTO / MANUAL ...)
+// Nhóm nút chọn 1 trong nhiều (AUTO / MANUAL ...) kiểu "segmented control"
 export function Segmented({ options, value, onChange, disabled }) {
   return (
-    <View style={[styles.segment, disabled && { opacity: 0.6 }]}>
+    <View style={[styles.segment, disabled && { opacity: 0.55 }]}>
       {options.map((o) => {
         const active = o.value === value;
         return (
@@ -103,9 +161,9 @@ export function Segmented({ options, value, onChange, disabled }) {
             key={o.value}
             disabled={disabled}
             onPress={() => onChange(o.value)}
-            style={({ hovered }) => [styles.segmentBtn, active && styles.segmentActive, hovered && !active && { backgroundColor: '#141f35' }]}
+            style={({ hovered }) => [styles.segmentBtn, active && styles.segmentActive, hovered && !active && { backgroundColor: colors.hover }]}
           >
-            <Text style={[styles.segmentText, active && { color: '#fff' }]}>{o.label}</Text>
+            <Text style={[styles.segmentText, active && { color: colors.onDark }]}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -113,22 +171,25 @@ export function Segmented({ options, value, onChange, disabled }) {
   );
 }
 
-// Nút có hiệu ứng nhún nhẹ khi bấm
+// Nút: primary = nền màu nhấn · normal = viền · danger = chữ đỏ
 export function Button({ title, onPress, disabled, variant = 'normal', loading }) {
-  const bg = variant === 'danger' ? '#5a2232' : variant === 'primary' ? '#1f5e4b' : colors.button;
-  const border = variant === 'danger' ? '#7a3446' : variant === 'primary' ? '#2b7a62' : '#344c70';
+  const v = {
+    primary: { bg: colors.accent, border: colors.accent, fg: '#FFFFFF' },
+    danger: { bg: colors.redSoft, border: colors.redLine, fg: colors.red },
+    normal: { bg: colors.surfaceAlt, border: colors.lineStrong, fg: colors.text },
+  }[variant] || {};
   const scale = useRef(new Animated.Value(1)).current;
-  const to = (v) => Animated.spring(scale, { toValue: v, speed: 40, bounciness: 6, useNativeDriver: NATIVE }).start();
+  const to = (x) => Animated.spring(scale, { toValue: x, speed: 40, bounciness: 6, useNativeDriver: NATIVE }).start();
   return (
     <Animated.View style={{ transform: [{ scale }], marginBottom: 10 }}>
       <Pressable
         onPress={onPress}
-        onPressIn={() => to(0.97)}
+        onPressIn={() => to(0.98)}
         onPressOut={() => to(1)}
         disabled={disabled || loading}
-        style={({ hovered }) => [styles.button, { backgroundColor: bg, borderColor: border, opacity: disabled ? 0.45 : hovered ? 0.9 : 1 }]}
+        style={({ hovered }) => [styles.button, { backgroundColor: v.bg, borderColor: v.border, opacity: disabled ? 0.45 : hovered ? 0.88 : 1 }]}
       >
-        {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{title}</Text>}
+        {loading ? <ActivityIndicator color={v.fg} /> : <Text style={[styles.buttonText, { color: v.fg }]}>{title}</Text>}
       </Pressable>
     </Animated.View>
   );
@@ -152,51 +213,56 @@ export function Toggle({ value, onValueChange, disabled }) {
       value={!!value}
       onValueChange={onValueChange}
       disabled={disabled}
-      trackColor={{ false: '#36435b', true: colors.green }}
-      thumbColor="#fff"
+      trackColor={{ false: colors.lineStrong, true: colors.accent }}
+      thumbColor="#FFFFFF"
+      activeThumbColor="#FFFFFF"
     />
   );
 }
 
 export const styles = StyleSheet.create({
+  hoverShadow: { shadowColor: '#0E1A2E', shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 12 }, elevation: 8 },
+  shine: { position: 'absolute', top: -60, bottom: -60, width: 70, backgroundColor: 'rgba(255,255,255,0.22)' },
   card: {
-    backgroundColor: colors.card,
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+    borderWidth: 1,
+    borderRadius: radius.card,
+    padding: 20,
+    marginBottom: 16,
+  },
+  cardSquare: { borderRadius: 16 },
+  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+  cardTitleBar: { display: 'none' },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accentLine, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  pillOpen: { backgroundColor: colors.surfaceAlt, borderColor: colors.line },
+  pillText: { color: colors.accent, fontSize: 11.5, fontWeight: '700' },
+  pillArrow: { width: 0, height: 0, borderLeftWidth: 4, borderRightWidth: 4, borderTopWidth: 5, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: colors.accent },
+  hint: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 2 },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 5 },
+  tagDot: { width: 6, height: 6, borderRadius: 3 },
+  tagText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
+  metric: {
+    flexBasis: '46%',
+    flexGrow: 1,
+    backgroundColor: colors.surface,
     borderColor: colors.line,
     borderWidth: 1,
     borderRadius: 18,
     padding: 16,
-    marginBottom: 14,
-    shadowColor: '#000',
-    shadowOpacity: 0.18,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
   },
-  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700', flexShrink: 1 },
-  chevron: { color: colors.muted, fontSize: 18, fontWeight: '800', lineHeight: 20 },
-  hint: { color: colors.muted, fontSize: 12.5, lineHeight: 18, marginTop: 2 },
-  tag: { borderRadius: 99, paddingHorizontal: 9, paddingVertical: 4 },
-  tagText: { fontSize: 11, fontWeight: '800' },
-  metric: {
-    flexBasis: '46%',
-    flexGrow: 1,
-    backgroundColor: colors.card,
-    borderColor: colors.line,
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 14,
-  },
-  metricLabel: { color: colors.muted, fontSize: 11, fontWeight: '700', letterSpacing: 1 },
-  metricValue: { fontSize: 28, fontWeight: '800', marginTop: 8, marginBottom: 4 },
-  metricUnit: { fontSize: 14, color: colors.muted, fontWeight: '500' },
+  metricLabel: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  metricValue: { fontSize: 30, fontWeight: '700', letterSpacing: -0.8, marginTop: 8, marginBottom: 2, fontVariant: ['tabular-nums'] },
+  metricUnit: { fontSize: 14, color: colors.muted, fontWeight: '500', letterSpacing: 0 },
   sub: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  segment: { flexDirection: 'row', backgroundColor: '#0b1221', borderRadius: 12, padding: 4, gap: 4, marginBottom: 12 },
-  segmentBtn: { flex: 1, paddingVertical: 11, borderRadius: 9, alignItems: 'center' },
-  segmentActive: { backgroundColor: colors.buttonActive },
-  segmentText: { color: colors.muted, fontWeight: '700' },
-  button: { borderRadius: 12, paddingVertical: 13, alignItems: 'center', borderWidth: 1 },
-  buttonText: { color: '#e4eeff', fontWeight: '700', fontSize: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: '#202d45', gap: 10 },
+  segment: { flexDirection: 'row', backgroundColor: colors.sunken, borderWidth: 1, borderColor: colors.line, borderRadius: radius.control, padding: 4, marginBottom: 12, gap: 4 },
+  segmentBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10 },
+  segmentActive: { backgroundColor: colors.accent },
+  segmentText: { color: colors.muted, fontWeight: '700', fontSize: 13 },
+  button: { borderRadius: radius.control, paddingVertical: 14, alignItems: 'center', borderWidth: 1 },
+  buttonText: { fontWeight: '700', fontSize: 14, letterSpacing: 0.2 },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, gap: 10 },
   rowLabel: { color: colors.text, fontSize: 14, fontWeight: '600' },
   muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
 });

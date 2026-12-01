@@ -9,6 +9,24 @@ const bcrypt = require('bcryptjs');
 const { query } = require('../db');
 const { signToken, requireAuth, requireAdmin } = require('../auth');
 const { syncCardsToDevice } = require('../cardSync');
+const { parseContact } = require('./recover');
+const { buildNotifications } = require('./notifications');
+
+// Email / SĐT dùng để lấy lại mật khẩu. Trả về { email, phone } đã chuẩn hoá hoặc { error }
+function readContacts(b) {
+  const out = {};
+  if (b.email !== undefined && String(b.email).trim()) {
+    const c = parseContact(String(b.email));
+    if (!c || c.kind !== 'email') return { error: 'Email không hợp lệ' };
+    out.email = c.value;
+  }
+  if (b.phone !== undefined && String(b.phone).trim()) {
+    const c = parseContact(String(b.phone));
+    if (!c || c.kind !== 'phone') return { error: 'Số điện thoại không hợp lệ (VD: 0912345678)' };
+    out.phone = c.value;
+  }
+  return out;
+}
 
 const router = express.Router();
 
@@ -34,12 +52,15 @@ router.post('/register', async (req, res) => {
   const fullName = cleanText(b.fullName, 60);
   if (!fullName) return res.status(400).json({ ok: false, error: 'Nhập họ tên để quản trị viên biết bạn là ai' });
   const username = b.username.trim();
+  const ct = readContacts(b);
+  if (ct.error) return res.status(400).json({ ok: false, error: ct.error });
+  if (!ct.email && !ct.phone) return res.status(400).json({ ok: false, error: 'Nhập email hoặc số điện thoại để lấy lại mật khẩu khi quên' });
   if (await findUser(username)) return res.status(409).json({ ok: false, error: 'Tên đăng nhập đã có người dùng' });
   const [{ n }] = await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`);
   if (n >= MAX_PENDING) return res.status(429).json({ ok: false, error: 'Đang có quá nhiều yêu cầu chờ duyệt, thử lại sau' });
   await query(
-    `INSERT INTO users (username, password_hash, role, status, full_name, note) VALUES ($1, $2, 'client', 'pending', $3, $4)`,
-    [username, bcrypt.hashSync(b.password, 10), fullName, cleanText(b.note, 200) || null]
+    `INSERT INTO users (username, password_hash, role, status, full_name, note, email, phone) VALUES ($1, $2, 'client', 'pending', $3, $4, $5, $6)`,
+    [username, bcrypt.hashSync(b.password, 10), fullName, cleanText(b.note, 200) || null, ct.email || null, ct.phone || null]
   );
   res.status(201).json({ ok: true, message: 'Đã gửi yêu cầu. Chờ quản trị viên duyệt rồi đăng nhập.' });
 });
@@ -61,18 +82,29 @@ router.post('/login', async (req, res) => {
 
 // GET /api/v1/auth/me — thông tin người đang đăng nhập (+ số yêu cầu chờ duyệt nếu là admin)
 router.get('/me', requireAuth, async (req, res) => {
-  const [u] = await query('SELECT username, role, full_name FROM users WHERE id = $1', [req.user.id]);
-  let pendingCount = 0, pendingCards = 0;
+  const [u] = await query('SELECT username, role, full_name, email, phone FROM users WHERE id = $1', [req.user.id]);
+  let pendingCount = 0, pendingCards = 0, pendingResets = 0;
   if (u.role === 'admin') {
     pendingCount = (await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`))[0].n;
     pendingCards = (await query(`SELECT COUNT(*)::int AS n FROM cards WHERE status = 'pending'`))[0].n;
+    pendingResets = (await query(`SELECT COUNT(*)::int AS n FROM password_resets WHERE used = false AND delivered = false AND expires_at > now()`))[0].n;
   }
-  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name }, pendingCount, pendingCards });
+  let unreadNotifs = 0;
+  try { unreadNotifs = (await buildNotifications({ id: req.user.id, role: u.role })).unread; } catch { /* bảng mới chưa sẵn sàng */ }
+  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone }, pendingCount, pendingCards, pendingResets, unreadNotifs });
 });
 
 // PATCH /api/v1/auth/me  {"fullName"} — tự sửa họ tên (hiện trên OLED và lịch sử ra vào khi quẹt thẻ)
+//   hoặc {"email","phone"} — cập nhật thông tin liên hệ dùng để lấy lại mật khẩu (chuỗi rỗng = xoá)
 router.patch('/me', requireAuth, async (req, res) => {
-  const fullName = cleanText(req.body?.fullName, 60);
+  const b = req.body || {};
+  if (b.email !== undefined || b.phone !== undefined) {
+    const ct = readContacts(b);
+    if (ct.error) return res.status(400).json({ ok: false, error: ct.error });
+    await query('UPDATE users SET email = $1, phone = $2 WHERE id = $3', [ct.email || null, ct.phone || null, req.user.id]);
+    if (b.fullName === undefined) return res.json({ ok: true, email: ct.email || null, phone: ct.phone || null });
+  }
+  const fullName = cleanText(b.fullName, 60);
   if (!fullName) return res.status(400).json({ ok: false, error: 'Nhập họ tên' });
   await query('UPDATE users SET full_name = $1 WHERE id = $2', [fullName, req.user.id]);
   res.json({ ok: true, fullName, device: await syncCardsToDevice() }); // tên mới gửi xuống ESP32
@@ -97,7 +129,7 @@ router.post('/password', requireAuth, async (req, res) => {
 // GET /api/v1/auth/users — danh sách tài khoản (chờ duyệt lên đầu)
 router.get('/users', requireAuth, requireAdmin, async (req, res) => {
   const rows = await query(
-    `SELECT id, username, role, status, full_name AS "fullName", note,
+    `SELECT id, username, role, status, full_name AS "fullName", note, email, phone,
             to_char(created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') AS "createdAt"
      FROM users ORDER BY (status = 'pending') DESC, id`
   );
@@ -133,7 +165,14 @@ async function wouldRemoveLastAdmin(target, next) {
 router.patch('/users/:username', requireAuth, requireAdmin, async (req, res) => {
   const target = await findUser(req.params.username);
   if (!target) return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản' });
-  const { status, role } = req.body || {};
+  const { status, role, password } = req.body || {};
+  // Admin đặt lại mật khẩu cho người dùng (khi họ quên và chưa khai báo email/SĐT)
+  if (password !== undefined) {
+    if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ ok: false, error: 'Mật khẩu mới tối thiểu 6 ký tự' });
+    await query('UPDATE users SET password_hash = $1 WHERE id = $2', [bcrypt.hashSync(password, 10), target.id]);
+    await query('UPDATE password_resets SET used = true WHERE user_id = $1', [target.id]);
+    if (status === undefined && role === undefined) return res.json({ ok: true, user: { username: target.username } });
+  }
   if (status !== undefined && !STATUSES.includes(status)) return res.status(400).json({ ok: false, error: 'status không hợp lệ' });
   if (role !== undefined && !ROLES.includes(role)) return res.status(400).json({ ok: false, error: 'Vai trò phải là admin hoặc client' });
   if (status === undefined && role === undefined) return res.status(400).json({ ok: false, error: 'Không có thay đổi' });

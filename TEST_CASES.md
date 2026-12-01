@@ -400,6 +400,13 @@ Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env
 | TC-API-015 | Verify the admin cannot demote or lock themselves (400) | Medium | Pass |
 | TC-API-016 | Verify ingest requires the device key (401) | High | Pass |
 | TC-API-017 | Verify ingest with the device key validates and stores data | Medium | Pass |
+| TC-API-018 | Verify registration requires an email or phone number (400) | Medium | Pass |
+| TC-API-019 | Verify forgot password by phone: admin issues a code, a wrong code is rejected, the right code resets the password | High | Pass |
+| TC-API-020 | Verify a client only sees their own commands and card events | High | Pass |
+| TC-API-021 | Verify parking reservation: booking works, overlapping time is rejected (409), owner can cancel | High | Pass |
+| TC-API-022 | Verify invalid timer value (fanOffAt) is rejected (400) | Medium | Pass |
+| TC-API-023 | Verify notifications are scoped: admin feed vs personal feed; client never sees admin "action" items | High | Pass |
+| TC-API-024 | Verify only admin can change the garage address (client 403, invalid coordinates 400) | Medium | Pass |
 
 Evidence: terminal output `ℹ tests 17 · ℹ pass 17 · ℹ fail 0` (take a screenshot).
 

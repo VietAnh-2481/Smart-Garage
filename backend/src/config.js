@@ -8,6 +8,15 @@ require('dotenv').config();
 const base = process.env.TOPIC_BASE || 'garage/esp32';
 
 module.exports = {
+  // Gửi mã quên mật khẩu qua email (tuỳ chọn): tạo API key miễn phí tại resend.com
+  resendKey: process.env.RESEND_API_KEY || '',
+  // Hoặc Gmail: SMTP_USER = địa chỉ Gmail, SMTP_PASS = mật khẩu ứng dụng 16 ký tự (myaccount.google.com/apppasswords)
+  smtpUser: process.env.SMTP_USER || '',
+  smtpPass: (process.env.SMTP_PASS || '').replace(/\s+/g, ''),
+  smtpHost: process.env.SMTP_HOST || 'smtp.gmail.com',
+  mailReplyTo: process.env.MAIL_REPLY_TO || 'smartgarage247@gmail.com', // email chính của app
+  mailFrom: process.env.MAIL_FROM || 'SmartGarage <onboarding@resend.dev>',
+
   port: Number(process.env.PORT || 3000),
   jwtSecret: process.env.JWT_SECRET || 'doi-chuoi-bi-mat-nay-truoc-khi-nop',
   jwtExpires: process.env.JWT_EXPIRES || '7d',

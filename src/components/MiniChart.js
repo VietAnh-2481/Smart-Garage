@@ -20,9 +20,9 @@ export default function MiniChart({ data, height = 110 }) {
             style={{
               flex: 1,
               height: Math.max(4, ((t - min) / range) * height),
-              backgroundColor: i === temps.length - 1 ? colors.orange : '#7a5a32',
-              borderTopLeftRadius: 3,
-              borderTopRightRadius: 3,
+              backgroundColor: i === temps.length - 1 ? colors.accent : colors.accentSoft,
+              borderTopLeftRadius: 2,
+              borderTopRightRadius: 2,
             }}
           />
         ))}

@@ -14,9 +14,9 @@ import { colors } from '../theme';
 
 const STATUS_TEXT = { pending: 'CHỜ DUYỆT', active: 'HỢP LỆ', disabled: 'ĐÃ KHOÁ' };
 const RESULT = {
-  RFID: { text: 'VÀO', color: colors.green, icon: '✅' },
-  CANH_BAO: { text: 'THẺ LẠ', color: colors.orange, icon: '⚠️' },
-  BAO_DONG: { text: 'BÁO ĐỘNG', color: colors.red, icon: '🚨' },
+  RFID: { text: 'VÀO', color: colors.green },
+  CANH_BAO: { text: 'THẺ LẠ', color: colors.orange },
+  BAO_DONG: { text: 'BÁO ĐỘNG', color: colors.red },
 };
 
 function confirmAction(title, message, onYes) {
@@ -33,8 +33,8 @@ const deviceNote = (r) => (r?.device && !r.device.synced ? ' (chưa gửi đư�
 export default function CardsScreen({ device }) {
   if (device.mode !== 'backend') {
     return (
-      <Card title="💳 Thẻ ra vào">
-        <Hint>Chỉ có ở chế độ ☁️ Cloud.</Hint>
+      <Card title="Thẻ ra vào">
+        <Hint>Chỉ có ở chế độ Cloud.</Hint>
       </Card>
     );
   }
@@ -86,22 +86,22 @@ function CardsCloud({ device }) {
 
   return (
     <View>
-      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.err ? '⚠ ' : '✓ '}{msg.text}</Text> : null}
+      {msg ? <Text style={{ color: msg.err ? colors.red : colors.green, marginBottom: 10 }}>{msg.text}</Text> : null}
 
       <AccessLog access={access} admin={admin} onRefresh={load} />
 
       {admin && pending.length ? (
-        <Card title="📥 Thẻ chờ duyệt" right={<Tag text={`${pending.length} thẻ`} danger />}>
+        <Card title="Thẻ chờ duyệt" right={<Tag text={`${pending.length} thẻ`} danger />}>
           {pending.map((c) => (
-            <View key={c.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
+            <View key={c.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
               <Text style={styles.rowLabel}>{c.ownerName || c.ownerUsername} <Text style={styles.sub}>@{c.ownerUsername}</Text></Text>
               <Text style={styles.sub}>Thẻ {c.uid}{c.label ? ' · ' + c.label : ''} · gửi {c.createdAt}</Text>
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                 <View style={{ flex: 1 }}>
-                  <Button title="✓ Duyệt" variant="primary" onPress={() => act(() => api('/cards/' + c.id, { method: 'PATCH', body: { status: 'active' } }), 'Đã duyệt thẻ ' + c.uid)} />
+                  <Button title="Duyệt" variant="primary" onPress={() => act(() => api('/cards/' + c.id, { method: 'PATCH', body: { status: 'active' } }), 'Đã duyệt thẻ ' + c.uid)} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Button title="✕ Từ chối" variant="danger" onPress={() => confirmAction('Từ chối thẻ?', c.uid, () => act(() => api('/cards/' + c.id, { method: 'DELETE' }), 'Đã từ chối thẻ ' + c.uid))} />
+                  <Button title="Từ chối" variant="danger" onPress={() => confirmAction('Từ chối thẻ?', c.uid, () => act(() => api('/cards/' + c.id, { method: 'DELETE' }), 'Đã từ chối thẻ ' + c.uid))} />
                 </View>
               </View>
             </View>
@@ -109,12 +109,12 @@ function CardsCloud({ device }) {
         </Card>
       ) : null}
 
-      <Card title={admin ? '💳 Tất cả thẻ' : '💳 Thẻ của tôi'} right={<Text style={styles.sub}>{(admin ? others : cards).length} thẻ</Text>}>
+      <Card square title={admin ? 'Tất cả thẻ' : 'Thẻ của tôi'} right={<Text style={styles.sub}>{(admin ? others : cards).length} thẻ</Text>}>
         {(admin ? others : cards).length === 0 ? (
           <Hint>{admin ? 'Chưa có thẻ nào.' : 'Bạn chưa có thẻ.'}</Hint>
         ) : (
           (admin ? others : cards).map((c) => (
-            <View key={c.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
+            <View key={c.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.rowLabel}>{c.label || 'Thẻ ' + c.uid}</Text>
@@ -146,9 +146,9 @@ function CardsCloud({ device }) {
       </Card>
 
       {admin ? (
-        <Card title="🛠 Đồng bộ thiết bị" collapsible defaultOpen={false}>
+        <Card title="Đồng bộ thiết bị" collapsible defaultOpen={false}>
           <Hint style={{ marginBottom: 10 }}>Danh sách thẻ tự gửi xuống ESP32 qua MQTT (topic cmd/cards, retain) mỗi khi thay đổi. Chỉ bấm khi ESP32 không nhận thẻ mới.</Hint>
-          <Button title="🔄 Gửi lại danh sách thẻ xuống ESP32" onPress={() => act(() => api('/cards/sync', { method: 'POST' }).then((r) => ({ message: `Đã gửi ${r.count} thẻ xuống ESP32` })), '')} />
+          <Button title="Gửi lại danh sách thẻ xuống ESP32" onPress={() => act(() => api('/cards/sync', { method: 'POST' }).then((r) => ({ message: `Đã gửi ${r.count} thẻ xuống ESP32` })), '')} />
         </Card>
       ) : null}
 
@@ -159,18 +159,18 @@ function CardsCloud({ device }) {
 
 function AccessLog({ access, admin, onRefresh }) {
   return (
-    <Card title="🚗 Lịch sử ra vào" right={<Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>}>
+    <Card square title="Lịch sử ra vào" right={<Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>}>
       {access.length === 0 ? (
         <Hint>Chưa có lượt ra vào.</Hint>
       ) : (
         access.map((e) => {
           // Lượt quẹt hợp lệ nhưng thẻ đã bị xoá sau đó -> không còn biết chủ thẻ
           const deleted = e.type === 'RFID' && !e.ownerUsername;
-          const r = deleted ? { text: 'THẺ ĐÃ XOÁ', color: colors.muted, icon: '🗑' } : RESULT[e.type] || RESULT.RFID;
+          const r = deleted ? { text: 'THẺ ĐÃ XOÁ', color: colors.muted } : RESULT[e.type] || RESULT.RFID;
           const known = !!e.ownerUsername && e.type === 'RFID';
           return (
-            <View key={e.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
-              <Text style={{ fontSize: 20 }}>{r.icon}</Text>
+            <View key={e.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+              <View style={{ width: 3, alignSelf: 'stretch', backgroundColor: r.color }} />
               <View style={{ flex: 1 }}>
                 <Text style={{ color: known ? colors.text : r.color, fontWeight: '700', fontSize: 14 }}>
                   {known ? `${e.ownerName || e.ownerUsername}` : deleted ? 'Thẻ đã bị xoá khỏi hệ thống' : 'Thẻ không hợp lệ'}
@@ -200,7 +200,7 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
       admin ? 'Đã thêm thẻ' : 'Đã gửi yêu cầu, chờ quản trị viên duyệt').then((ok) => { if (ok) { setUid(''); setLabel(''); } });
 
   return (
-    <Card title={admin ? '➕ Thêm thẻ' : '➕ Đăng ký thẻ của tôi'}>
+    <Card title={admin ? 'Thêm thẻ' : 'Đăng ký thẻ của tôi'}>
       <Hint style={{ marginBottom: 10 }}>Quẹt thẻ mới 1 lần, rồi chọn thẻ ở danh sách bên dưới.</Hint>
 
       <Field label="Tên gợi nhớ cho thẻ (không bắt buộc)" value={label} onChangeText={setLabel} placeholder="VD: Thẻ xe máy, Móc khoá xanh" />
@@ -212,7 +212,7 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
             {users.map((u) => (
               <Pressable key={u.id} onPress={() => setOwner(u.username)}
                 style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 99, borderWidth: 1,
-                  borderColor: owner === u.username ? colors.cyan : colors.line, backgroundColor: owner === u.username ? '#173041' : 'transparent' }}>
+                  borderColor: owner === u.username ? colors.cyan : colors.line, backgroundColor: owner === u.username ? colors.accentSoft : 'transparent' }}>
                 <Text style={{ color: owner === u.username ? colors.cyan : colors.muted, fontSize: 12, fontWeight: '700' }}>{u.fullName || u.username}</Text>
               </Pressable>
             ))}
@@ -253,7 +253,7 @@ function Field({ label, ...props }) {
     <View style={{ marginBottom: 10 }}>
       <Text style={styles.sub}>{label}</Text>
       <TextInput {...props} autoCapitalize="none" autoCorrect={false} placeholderTextColor={colors.muted}
-        style={{ marginTop: 5, borderWidth: 1, borderColor: colors.line, backgroundColor: '#0b1221', color: colors.text, borderRadius: 10, padding: 12, fontSize: 15 }} />
+        style={{ marginTop: 5, borderWidth: 1, borderColor: colors.lineStrong, backgroundColor: colors.sunken, color: colors.text, borderRadius: 12, padding: 12, fontSize: 15 }} />
     </View>
   );
 }

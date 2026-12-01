@@ -41,7 +41,38 @@ function init() {
       await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS status    TEXT NOT NULL DEFAULT 'active'`); // pending/active/disabled
       await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS full_name TEXT`);
       await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS note      TEXT`); // lời nhắn khi đăng ký
-      await db.query(`UPDATE users SET role = 'client' WHERE role = 'user'`);    // tên vai trò cũ
+      await db.query(`UPDATE users SET role = 'client' WHERE role = 'user'`);
+      // Liên hệ để khôi phục mật khẩu (quên mật khẩu bằng email / SĐT)
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT`);
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT`);
+      // Mốc đã đọc thông báo + cài đặt chung (địa chỉ bản đồ...)
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS notif_seen_at TIMESTAMPTZ`);
+      await db.query(`CREATE TABLE IF NOT EXISTS app_settings (
+        key         TEXT PRIMARY KEY,
+        value       JSONB NOT NULL,
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT now())`);
+      // Đặt lịch giữ chỗ đỗ xe
+      await db.query(`CREATE TABLE IF NOT EXISTS reservations (
+        id          SERIAL PRIMARY KEY,
+        user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        slot        TEXT NOT NULL DEFAULT 'P1',
+        start_at    TIMESTAMPTZ NOT NULL,
+        end_at      TIMESTAMPTZ NOT NULL,
+        plate       TEXT,
+        note        TEXT,
+        status      TEXT NOT NULL DEFAULT 'active',
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now())`);
+      await db.query(`CREATE TABLE IF NOT EXISTS password_resets (
+        id          SERIAL PRIMARY KEY,
+        user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash   TEXT NOT NULL,
+        channel     TEXT NOT NULL,
+        contact     TEXT NOT NULL,
+        delivered   BOOLEAN NOT NULL DEFAULT false,
+        attempts    INT NOT NULL DEFAULT 0,
+        used        BOOLEAN NOT NULL DEFAULT false,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        expires_at  TIMESTAMPTZ NOT NULL)`);    // tên vai trò cũ
       // 1 dòng duy nhất: trạng thái mới nhất của ESP32
       await db.query(`CREATE TABLE IF NOT EXISTS device_state (
         id         INT PRIMARY KEY DEFAULT 1,
@@ -56,6 +87,7 @@ function init() {
         ring_on BOOLEAN, motion BOOLEAN)`);
       await db.query(`CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry(ts)`);
       await db.query(`ALTER TABLE telemetry ADD COLUMN IF NOT EXISTS door TEXT`); // trạng thái cửa gara
+      await db.query(`ALTER TABLE telemetry ADD COLUMN IF NOT EXISTS slot BOOLEAN`); // chỗ đỗ P1 có xe?
       await db.query(`CREATE TABLE IF NOT EXISTS events (
         id   BIGSERIAL PRIMARY KEY,
         ts   TIMESTAMPTZ NOT NULL DEFAULT now(),

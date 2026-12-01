@@ -10,10 +10,10 @@ import { Button, Card, Hint, Tag, styles } from './ui';
 import { colors } from '../theme';
 
 const LABEL = {
-  OPEN: { text: 'ĐANG MỞ', icon: '🔓', color: colors.orange },
-  CLOSED: { text: 'ĐÃ ĐÓNG', icon: '🔒', color: colors.green },
-  OPENING: { text: 'ĐANG MỞ...', icon: '⏫', color: colors.orange },
-  CLOSING: { text: 'ĐANG ĐÓNG...', icon: '⏬', color: colors.cyan },
+  OPEN: { text: 'ĐANG MỞ', color: colors.orange },
+  CLOSED: { text: 'ĐÃ ĐÓNG', color: colors.green },
+  OPENING: { text: 'ĐANG MỞ...', color: colors.orange },
+  CLOSING: { text: 'ĐANG ĐÓNG...', color: colors.accent },
 };
 
 export default function DoorCard({ device }) {
@@ -24,7 +24,7 @@ export default function DoorCard({ device }) {
   // Firmware cũ chưa có cửa -> báo cần nạp firmware mới
   if (!s.door) {
     return (
-      <Card title="🚪 Cửa gara">
+      <Card title="Cửa gara">
         <Hint>Thiết bị chưa hỗ trợ cửa.</Hint>
       </Card>
     );
@@ -33,7 +33,8 @@ export default function DoorCard({ device }) {
   const info = LABEL[s.door];
   const moving = s.door === 'OPENING' || s.door === 'CLOSING';
   const isOpen = s.door === 'OPEN' || s.door === 'OPENING';
-  const disabled = !device.deviceOnline || device.busy || moving;
+  const blocked = s.gate === true && isOpen;   // có xe/vật ở khe cửa -> không cho đóng
+  const disabled = !device.deviceOnline || device.busy || moving || blocked;
 
   const send = async (door) => {
     setError('');
@@ -45,16 +46,15 @@ export default function DoorCard({ device }) {
   };
 
   return (
-    <Card title="🚪 Cửa gara" right={<Tag text={info.text} on={s.door === 'CLOSED'} danger={false} />}>
+    <Card title="Cửa gara" right={<Tag text={info.text} on={s.door === 'CLOSED'} danger={false} />}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 12 }}>
-        <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: '#172b3b', alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: 30 }}>{info.icon}</Text>
-        </View>
+        <View style={{ width: 4, alignSelf: 'stretch', borderRadius: 2, backgroundColor: info.color }} />
         <View style={{ flex: 1 }}>
-          <Text style={{ color: info.color, fontSize: 22, fontWeight: '800' }}>{info.text}</Text>
-          <Hint>{isOpen && s.doorAutoCloseSec ? `Tự đóng sau ${s.doorAutoCloseSec} giây` : 'Bấm nút hoặc quẹt thẻ'}</Hint>
+          <Text style={{ color: colors.text, fontSize: 22, fontWeight: '700', letterSpacing: -0.4 }}>{info.text.charAt(0) + info.text.slice(1).toLowerCase()}</Text>
+          <Hint>{isOpen ? (s.gate !== null ? 'Tự đóng khi xe đã qua cửa' : `Tự đóng sau ${s.doorAutoCloseSec} giây`) : 'Bấm nút hoặc quẹt thẻ'}</Hint>
         </View>
       </View>
+      {s.gate ? <Text style={{ color: colors.orange, marginBottom: 10, fontWeight: '700' }}>Có xe đang qua cửa — cửa sẽ không đóng</Text> : null}
       {error ? <Text style={{ color: colors.red, marginBottom: 10 }}>⚠ {error}</Text> : null}
       <Button
         title={isOpen ? 'Đóng cửa' : 'Mở cửa'}

@@ -37,7 +37,7 @@ export default function HistoryScreen({ device }) {
   if (device.mode !== 'backend') {
     return (
       <Card title="Lịch sử">
-        <Hint>Chỉ có ở chế độ ☁️ Cloud.</Hint>
+        <Hint>Chỉ có ở chế độ Cloud.</Hint>
       </Card>
     );
   }
@@ -48,7 +48,7 @@ export default function HistoryScreen({ device }) {
   const s = data.stats;
   return (
     <View>
-      <Card title="📈 24 giờ qua" right={loading ? <ActivityIndicator color={colors.cyan} /> : null}>
+      <Card square title="24 giờ qua" right={loading ? <ActivityIndicator color={colors.cyan} /> : null}>
         {s && s.n ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
             <Stat label="TB nhiệt độ" value={`${s.avgTemp}°C`} />
@@ -62,17 +62,18 @@ export default function HistoryScreen({ device }) {
         {error ? <Text style={{ color: colors.red, fontSize: 12, marginTop: 8 }}>{error}</Text> : null}
       </Card>
 
-      <Card title="🌡 Nhiệt độ">
+      <Card square title="Nhiệt độ">
         <MiniChart data={data.telemetry.map((r) => ({ t: r.temp, h: r.hum }))} />
       </Card>
 
-      <Card title="📋 Nhật ký">
+      <Card square title={isAdmin(device) ? 'Nhật ký toàn hệ thống' : 'Nhật ký của bạn'}>
+        {!isAdmin(device) ? <Hint style={{ marginBottom: 10 }}>Chỉ hiện lượt quẹt thẻ của bạn và lệnh bạn đã gửi.</Hint> : null}
         <Segmented
           value={tab}
           onChange={setTab}
           options={[
-            { label: 'Sự kiện', value: 'events' },
-            { label: 'Lệnh điều khiển', value: 'commands' },
+            { label: isAdmin(device) ? 'Sự kiện' : 'Lượt ra vào', value: 'events' },
+            { label: isAdmin(device) ? 'Lệnh điều khiển' : 'Thao tác của tôi', value: 'commands' },
           ]}
         />
         {tab === 'events'
@@ -101,6 +102,9 @@ function describeCommand(payload) {
     if ('scheduleStart' in p) parts.push(`hẹn giờ đèn ${p.scheduleStart}–${p.scheduleEnd}`);
     else if ('scheduleEnabled' in p) parts.push(p.scheduleEnabled ? 'bật lịch đèn' : 'tắt lịch đèn');
     if ('door' in p) parts.push(p.door === 'OPEN' ? 'mở cửa' : 'đóng cửa');
+    const at = (v) => new Date(v * 1000).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+    if ('fanOffAt' in p) parts.push(p.fanOffAt ? 'hẹn tắt quạt ' + at(p.fanOffAt) : 'huỷ hẹn tắt quạt');
+    if ('lightOffAt' in p) parts.push(p.lightOffAt ? 'hẹn tắt đèn ' + at(p.lightOffAt) : 'huỷ hẹn tắt đèn');
     if ('armed' in p) parts.push(p.armed ? 'bật bảo vệ' : 'tắt bảo vệ');
     return parts.join(', ') || payload;
   } catch (_) {
@@ -119,9 +123,9 @@ function Stat({ label, value, color = colors.text }) {
 
 function Line({ time, tag, text, danger }) {
   return (
-    <View style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#202d45' }}>
+    <View style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ color: '#70809c', fontSize: 11 }}>{time}</Text>
+        <Text style={{ color: colors.faint, fontSize: 11 }}>{time}</Text>
         <Tag text={tag} on={!danger} danger={danger} />
       </View>
       <Text style={{ color: colors.text, fontSize: 13, marginTop: 4 }}>{text}</Text>
