@@ -1,0 +1,3 @@
+# Mọi thay đổi vào nhánh được bảo vệ (main) phải được chủ repo duyệt trước khi merge.
+# Bật "Require review from Code Owners" trong GitHub → Settings → Branches/Rules để có hiệu lực.
+* @VietAnh-2481
