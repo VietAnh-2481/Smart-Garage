@@ -18,7 +18,7 @@
                                              └───────────────────────────────┘
         Tất cả ở CÙNG MỘT MẠNG Wi-Fi (khuyên dùng hotspot iPhone). Broker và backend chạy trên cùng laptop.
 ```
-
+d
 **Luồng dữ liệu:**
 - **ESP32 → người dùng:** ESP32 publish `state` → Mosquitto → Backend (lưu DB) → đẩy qua WebSocket → Website/App cập nhật ngay.
 - **Người dùng → ESP32:** Website/App gọi `POST /api/v1/devices/esp32/control` (kèm JWT) → Backend kiểm tra lệnh, ghi lịch sử → publish `cmd/control` QoS 1 → Mosquitto → ESP32 thực hiện → gửi `state` mới.
