@@ -1,7 +1,7 @@
 // Tab "Lịch sử" (chỉ chế độ Qua Backend): thống kê 24h, biểu đồ, sự kiện, lệnh — đọc từ database backend
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
-import { Button, Card, Hint, isAdmin, Segmented, Tag, styles } from '../components/ui';
+import { Button, Card, DayGroups, Hint, isAdmin, Segmented, Tag, styles } from '../components/ui';
 import MiniChart from '../components/MiniChart';
 import { colors } from '../theme';
 
@@ -19,8 +19,8 @@ export default function HistoryScreen({ device }) {
       const [st, tl, ev, cm] = await Promise.all([
         device.api('/devices/esp32/stats'),
         device.api('/devices/esp32/telemetry?limit=60'),
-        device.api('/devices/esp32/events?limit=50'),
-        device.api('/devices/esp32/commands?limit=30'),
+        device.api('/devices/esp32/events?limit=200'),
+        device.api('/devices/esp32/commands?limit=120'),
       ]);
       setData({ stats: st.data, telemetry: tl.data.slice().reverse(), events: ev.data, commands: cm.data });
     } catch (e) {
@@ -77,13 +77,14 @@ export default function HistoryScreen({ device }) {
           ]}
         />
         {tab === 'events'
-          ? data.events.map((e) => (
+          ? <DayGroups key="events" items={data.events} emptyText="Chưa có sự kiện."
+              alertOf={(e) => e.type === 'BAO_DONG' || e.type === 'LOI' || e.type === 'CANH_BAO'} render={(e) => (
               <Line key={'e' + e.id} time={e.ts} tag={e.type} danger={e.type === 'BAO_DONG' || e.type === 'LOI' || e.type === 'CANH_BAO'} text={e.msg} />
-            ))
-          : data.commands.map((c) => (
+            )} />
+          : <DayGroups key="commands" items={data.commands} emptyText="Chưa có lệnh nào." alertOf={(c) => c.status !== 'sent'} render={(c) => (
               <Line key={'c' + c.id} time={c.ts} tag={c.status === 'sent' ? 'ĐÃ GỬI' : 'LỖI'} danger={c.status !== 'sent'}
                 text={isAdmin(device) ? `${c.username}: ${c.payload}${c.error ? ' — ' + c.error : ''}` : `${c.username}: ${describeCommand(c.payload)}`} />
-            ))}
+            )} />}
         <View style={{ height: 10 }} />
         <Button title="Tải lại" onPress={load} loading={loading} />
       </Card>

@@ -7,7 +7,8 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
 import { FadeIn, HoverLift } from '../components/ui';
-import { AvatarDefault, BellIcon, CalendarIcon, CardIcon, PinIcon, UserIcon } from '../components/Icons';
+import { AvatarEditor } from '../components/Avatar';
+import { BellIcon, CalendarIcon, CardIcon, PinIcon, UserIcon } from '../components/Icons';
 import { colors } from '../theme';
 import { getLang } from '../i18n';
 import { loadPrefs, restartApp, savePrefs } from '../services/prefs';
@@ -51,7 +52,7 @@ export default function ProfileScreen({ device, go }) {
         <View style={st.heroGlow} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
           <View>
-            <AvatarDefault size={72} bg="#E9EDF2" color="#9AA3B2" />
+            <AvatarEditor device={device} size={72} bg="#E9EDF2" color="#9AA3B2" />
             <View style={[st.online, { backgroundColor: device.deviceOnline ? colors.green : colors.faint }]} />
           </View>
           <View style={{ flex: 1 }}>
@@ -78,6 +79,7 @@ export default function ProfileScreen({ device, go }) {
       <View style={st.group}>
         <Item icon={<UserIcon size={18} color={colors.text} />} label="Thông tin cá nhân" sub="Họ tên, email, số điện thoại, mật khẩu" onPress={() => go?.('account')} />
         <Item icon={<BellIcon size={18} color={colors.text} />} label="Thông báo" badge={device.unreadNotifs} onPress={() => go?.('notifications')} />
+        <Item icon={<CardIcon size={18} color={colors.text} />} label="Gửi xe & thanh toán" sub="Vé gửi xe, phí, mã QR mở cổng" onPress={() => go?.('parking')} />
         <Item icon={<CardIcon size={25} color={colors.text} chip={colors.gold} />} label="Thẻ của tôi" onPress={() => go?.('cards')} />
         <Item icon={<CalendarIcon size={19} color={colors.text} mark={colors.gold} />} label="Lịch giữ chỗ của tôi" onPress={() => go?.('booking')} />
         <Item icon="@" label="Liên hệ quản trị viên" onPress={() => go?.('about')} last />

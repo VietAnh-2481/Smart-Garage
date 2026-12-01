@@ -15,7 +15,7 @@ const EN = {
   'Trực tuyến': 'Online', 'Mất kết nối': 'Offline', 'Quản trị viên': 'Administrator', 'Người dùng': 'User',
   'Thoát': 'Sign out', 'Máy chủ': 'Server', 'Không đăng nhập': 'Not signed in',
   'Mất kết nối — đang thử lại...': 'Connection lost — retrying...', 'Thiết bị đang offline.': 'Device is offline.',
-  'Xem thêm': 'More', 'Thu gọn': 'Less',
+  'Xem thêm': 'More', 'Thu gọn': 'Less', 'Thanh toán': 'Payment',
 
   // Tổng quan
   'Điều khiển nhanh': 'Quick controls', 'Khí hậu trong nhà xe': 'Garage climate', 'Ra vào gần đây': 'Recent activity',

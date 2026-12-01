@@ -3,16 +3,17 @@
 //   Mọi thứ thuộc về TÀI KHOẢN nằm ở đây: họ tên · email & SĐT · đổi mật khẩu · đăng xuất.
 //   (Trang Cài đặt chỉ còn cài đặt ứng dụng + công cụ quản trị.)
 // =====================================================================
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { FadeIn } from '../components/ui';
-import { AvatarDefault } from '../components/Icons';
+import { AvatarEditor } from '../components/Avatar';
 import { ChangePassword, EditContact, EditName } from './SettingsScreen';
 import { colors } from '../theme';
 
 export default function AccountScreen({ device, go }) {
   const u = device.user || {};
   const admin = u.role === 'admin';
+  const [msg, setMsg] = useState(null);
   return (
     <View style={{ maxWidth: 720, width: '100%', alignSelf: 'center' }}>
       <Pressable onPress={() => go?.('profile')} style={{ alignSelf: 'flex-start', marginBottom: 12 }} hitSlop={8}>
@@ -20,7 +21,7 @@ export default function AccountScreen({ device, go }) {
       </Pressable>
 
       <FadeIn style={st.head}>
-        <AvatarDefault size={60} bg={colors.surfaceAlt} color={colors.faint} />
+        <AvatarEditor device={device} size={64} bg={colors.surfaceAlt} color={colors.faint} withActions onMessage={setMsg} />
         <View style={{ flex: 1 }}>
           <Text style={st.name} numberOfLines={1}>{u.fullName || u.username || '...'}</Text>
           <Text style={st.sub} numberOfLines={1}>@{u.username}{u.email ? ' · ' + u.email : ''}</Text>
@@ -30,6 +31,7 @@ export default function AccountScreen({ device, go }) {
         </View>
       </FadeIn>
 
+      {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginTop: 8, marginLeft: 6, fontWeight: '600' }}>{msg.text}</Text> : null}
       <Text style={st.section}>THÔNG TIN CÁ NHÂN</Text>
       <EditName device={device} collapsible={false} />
       <EditContact device={device} collapsible={false} />
