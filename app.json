@@ -18,7 +18,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0F1B30",
+        "backgroundColor": "#051524",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
@@ -28,16 +28,16 @@
       "favicon": "./assets/favicon.png",
       "name": "SmartGarage",
       "shortName": "SmartGarage",
-      "themeColor": "#0F1B30"
+      "themeColor": "#051524"
     },
-    "backgroundColor": "#0E1A2E",
+    "backgroundColor": "#051524",
     "plugins": [
       "expo-secure-store"
     ],
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0E1A2E"
+      "backgroundColor": "#051524"
     }
   }
 }
