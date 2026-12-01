@@ -11,6 +11,8 @@
 #include <Adafruit_NeoPixel.h>
 #include <Preferences.h>
 #include <esp_system.h>           // esp_reset_reason(): biet vi sao ESP32 khoi dong lai          // luu danh sach the vao bo nho flash (NVS)
+#include "qrcode.h"             // tao ma QR (co san trong loi ESP32 3.x, khong can cai them)
+#include "mbedtls/md.h"         // HMAC-SHA1 cho ma cong doi moi 30 giay (TOTP)
 #include "secrets.h"            // mat khau MQTT, DEVICE_KEY (khong dua len GitHub; mau: secrets.example.h)
 
 // ===== WI-FI: KHONG ghi cung trong code (WiFiManager) =====
@@ -128,6 +130,9 @@ void guiSuKien(const char* loai, const String& noiDung, const String& uid = "");
 void moCua(const String& nguon);
 void dongCua(const String& nguon);
 String trangThaiCua();
+String hoiBackendQuetThe(const String& uid);   // hoi may chu: the nay vao/ra co duoc mo cong khong
+String docChuoiJson(const String& body, const char* khoa);
+void hienThongBaoCong(const String& dong1, const String& dong2, bool canhBao);
 bool choCoXe[SO_CHO_DO] = { false, false };   // trang thai tung cho (da chong nhieu)
 time_t choXeVaoLuc[SO_CHO_DO] = { 0, 0 };     // gio Internet khi xe vao tung cho
 unsigned long choLucXeVao[SO_CHO_DO] = { 0, 0 };
@@ -263,7 +268,9 @@ const char* TEN_GARA = "SmartGarage";   // dong 1: ten he thong
 const char* MA_GARA  = "N7-ST23A";      // dong 2: ma nha xe / vi tri dat thiet bi
 
 // Man hinh tam: 1 = the hop le (ten chu the), 2 = the la canh bao (uid),
-//               3 = bao dong (uid), 4 = da ket noi Wi-Fi (ten mang|IP)
+//               3 = bao dong (uid), 4 = da ket noi Wi-Fi (ten mang|IP),
+//               5 = thong bao cong "dong1|dong2" (moi do vao P1, tam biet...),
+//               6 = thong bao cong CANH BAO (chua thanh toan, do sai cho, the bi khoa...)
 int loaiManHinhThe = 0;
 String noiDungManHinhThe = "";
 unsigned long hetManHinhThe = 0;
@@ -428,6 +435,25 @@ void veManHinhThe() {
     case 3:   // bao dong vi the la
       veBaoDong("The la " + noiDungManHinhThe + " - quet the hop le de tat");
       break;
+    case 5:   // thong bao cong: chu lon + dong phu
+    case 6: { // canh bao: nen dao mau
+      int vach = noiDungManHinhThe.indexOf('|');
+      String d1 = vach >= 0 ? noiDungManHinhThe.substring(0, vach) : noiDungManHinhThe;
+      String d2 = vach >= 0 ? noiDungManHinhThe.substring(vach + 1) : String("");
+      if (loaiManHinhThe == 6) {
+        oled.drawRBox(0, 27, 128, 24, 4);
+        oled.setDrawColor(0);
+        oled.setFont(u8g2_font_helvB10_tr);
+        veGiua(44, d1);
+        oled.setDrawColor(1);
+      } else {
+        oled.setFont(u8g2_font_helvB10_tr);
+        veGiua(44, d1);
+      }
+      oled.setFont(u8g2_font_6x10_tf);
+      veGiua(62, d2);
+      break;
+    }
     case 4: { // da ket noi Wi-Fi: "ten mang|IP"
       int vach = noiDungManHinhThe.indexOf('|');
       oled.setFont(u8g2_font_helvB08_tr);
@@ -439,6 +465,84 @@ void veManHinhThe() {
       break;
     }
   }
+}
+
+// ---------------------------------------------------------------------
+// MA QR O CONG (thay the khi quen the)
+//   Ma 6 so doi moi 30 giay = TOTP (HMAC-SHA1, khoa bi mat DEVICE_KEY) -> may chu kiem tra lai.
+//   QR chua link "HTTPS://<BACKEND>/G/123456": quet bang app hoac camera dien thoai deu duoc.
+//   Chi nguoi dung truoc cong moi thay ma dung -> khong mo cong tu xa duoc.
+// ---------------------------------------------------------------------
+const int BUOC_MA_CONG = 30;            // giay
+const int QR_TOI_DA = 33;               // QR version 4 (du phong); thuc te version 2 = 25x25
+uint8_t oQR[QR_TOI_DA * QR_TOI_DA];     // 1 = o den
+int kichThuocQR = 0;
+long khungMaCong = -1;                  // khung 30 giay cua ma dang hien
+String maCongHienTai = "";
+
+String tinhMaCong(long khung) {
+  uint8_t buf[8];
+  for (int i = 7; i >= 0; i--) { buf[i] = khung & 0xFF; khung >>= 8; }
+  uint8_t h[20];
+  const mbedtls_md_info_t* sha1 = mbedtls_md_info_from_type(MBEDTLS_MD_SHA1);
+  mbedtls_md_hmac(sha1, (const unsigned char*)DEVICE_KEY, strlen(DEVICE_KEY), buf, 8, h);
+  int o = h[19] & 0x0F;
+  uint32_t n = ((uint32_t)(h[o] & 0x7F) << 24) | ((uint32_t)h[o + 1] << 16) | ((uint32_t)h[o + 2] << 8) | h[o + 3];
+  char s[7];
+  snprintf(s, sizeof(s), "%06lu", (unsigned long)(n % 1000000UL));
+  return String(s);
+}
+
+void luuOQR(esp_qrcode_handle_t qr) {   // goi lai tu esp_qrcode_generate
+  int n = esp_qrcode_get_size(qr);
+  if (n > QR_TOI_DA) { kichThuocQR = 0; return; }
+  kichThuocQR = n;
+  for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) oQR[y * n + x] = esp_qrcode_get_module(qr, x, y) ? 1 : 0;
+}
+
+bool coMaCong() {   // can gio Internet + khoa thiet bi + dia chi may chu
+  return DEVICE_KEY[0] && BACKEND_URL[0] && time(nullptr) > 1700000000;
+}
+
+void capNhatMaQR() {
+  long khung = (long)(time(nullptr) / BUOC_MA_CONG);
+  if (khung == khungMaCong) return;
+  khungMaCong = khung;
+  maCongHienTai = tinhMaCong(khung);
+  String noiDung = String(BACKEND_URL) + "/G/" + maCongHienTai;
+  noiDung.toUpperCase();   // chu HOA -> ma QR che do chu-so, nho gon (25x25)
+  esp_qrcode_config_t cfg = { luuOQR, 4, ESP_QRCODE_ECC_LOW };
+  if (esp_qrcode_generate(&cfg, noiDung.c_str()) != ESP_OK) kichThuocQR = 0;
+}
+
+void veManHinhQR() {
+  capNhatMaQR();
+  int n = kichThuocQR;
+  if (n == 0) { veManHinhChinh(); return; }
+  int vien = n * 2 + 8 <= 64 ? 4 : 2;          // le trang quanh QR
+  int canh = n * 2 + vien * 2;
+  int x0 = 1, y0 = (64 - canh) / 2;
+  oled.drawBox(x0, y0, canh, canh);            // nen trang
+  oled.setDrawColor(0);
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+      if (oQR[y * n + x]) oled.drawBox(x0 + vien + x * 2, y0 + vien + y * 2, 2, 2);
+  oled.setDrawColor(1);
+  int xc = x0 + canh + 4, wc = 128 - xc;      // cot chu ben phai
+  oled.setFont(u8g2_font_helvB08_tr);
+  oled.drawStr(xc, 11, "QUET QR");
+  oled.setFont(u8g2_font_5x7_tr);
+  oled.drawStr(xc, 21, "de VAO / RA");
+  oled.drawStr(xc, 30, "khi quen the");
+  oled.setFont(u8g2_font_helvB10_tr);
+  int tw = oled.getStrWidth(maCongHienTai.c_str());
+  oled.drawStr(xc + max(0, (wc - tw) / 2), 46, maCongHienTai.c_str());
+  // thanh dem nguoc: ma con hieu luc bao lau
+  int conLai = BUOC_MA_CONG - (int)(time(nullptr) % BUOC_MA_CONG);
+  oled.drawFrame(xc, 51, wc - 2, 4);
+  oled.drawBox(xc, 51, (wc - 2) * conLai / BUOC_MA_CONG, 4);
+  oled.setFont(u8g2_font_5x7_tr);
+  oled.drawStr(xc, 63, "hoac nhap ma");
 }
 
 // Huong dan cai Wi-Fi (khi ESP32 dang phat "SmartGarage-Setup")
@@ -474,6 +578,7 @@ void capNhatOLED() {
   oled.clearBuffer();
   if (dangCaiDatWiFi) veCaiDatWiFi();
   else if ((long)(hetManHinhThe - millis()) > 0) veManHinhThe();
+  else if (coMaCong() && !dangBaoDong && (millis() / 1000) % 20 >= 8) veManHinhQR();
   else veManHinhChinh();
   oled.sendBuffer();
 }
@@ -577,6 +682,14 @@ bool xuLyLenhDieuKhien(const String& body) {
   if (body.indexOf("\"ringMode\":\"AUTO\"") >= 0) cheDoVongLED = "AUTO";
   else if (body.indexOf("\"ringMode\":\"ON\"") >= 0) { cheDoVongLED = "ON"; denSuKienLuc = millis(); }
   else if (body.indexOf("\"ringMode\":\"OFF\"") >= 0) cheDoVongLED = "OFF";
+  // May chu gui thong bao hien len OLED o cong: {"notice":"DONG 1|dong 2","noticeAlert":true}
+  String tb = docChuoiJson(body, "notice");
+  if (tb.length()) {
+    bool canhBao = body.indexOf("\"noticeAlert\":true") >= 0;
+    int v = tb.indexOf('|');
+    hienThongBaoCong(v >= 0 ? tb.substring(0, v) : tb, v >= 0 ? tb.substring(v + 1) : String(""), canhBao);
+    batDauTiengBip(!canhBao);
+  }
   if (body.indexOf("\"door\":\"OPEN\"") >= 0) moCua("app");
   else if (body.indexOf("\"door\":\"CLOSE\"") >= 0) dongCua("app");
   if (body.indexOf("\"mode\":\"AUTO\"") >= 0) {
@@ -852,12 +965,30 @@ void capNhatMotCho(int i) {
 }
 
 // Doc tung cho 100 ms/lan; doi trang thai khi tin hieu giu nguyen 1,5 giay (xe chay ngang qua khong tinh).
+bool daHienThongBaoCong = false;   // lan quet the nay da hien ket qua tu may chu
+
+void hienThongBaoCong(const String& dong1, const String& dong2, bool canhBao) {
+  hienManHinhThe(canhBao ? 6 : 5, dong1 + "|" + dong2, canhBao ? 9000 : 7000);
+  canGuiTrangThaiNgay = true;
+}
+
+String docChuoiJson(const String& body, const char* khoa) {   // "khoa":"gia tri" -> gia tri
+  String k = String("\"") + khoa + "\"";
+  int p = body.indexOf(k);
+  if (p < 0) return "";
+  int c = body.indexOf(':', p + k.length());
+  int q1 = c < 0 ? -1 : body.indexOf('"', c + 1);
+  int q2 = q1 < 0 ? -1 : body.indexOf('"', q1 + 1);
+  return q2 < 0 ? String("") : body.substring(q1 + 1, q2);
+}
+
 void capNhatChoDo() {
   for (int i = 0; i < SO_CHO_DO; i++) capNhatMotCho(i);
 }
 
 void xuLyTheNFC() {
   if (!rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) return;
+  daHienThongBaoCong = false;
   String uid = uidTheDangQuet();
   Serial.print("[RFID] UID: "); Serial.println(uid);
   if (millis() - lanQuetThe > THOI_GIAN_CHONG_NHAY_THE) {
@@ -875,10 +1006,22 @@ void xuLyTheNFC() {
         tatBaoDong();
         guiSuKien("AN_NINH", ten + " (the " + uid + ") da TAT BAO DONG", uid);
       }
-      guiSuKien("RFID", ten + " (the " + uid + ") - MOI VAO", uid);
+      guiSuKien("RFID", ten + " (the " + uid + ") - QUET THE", uid);
       if (!cuaMo) {
-        moCua(ten);
-        thongBaoThe = "XIN CHAO " + ten;
+        // Hoi may chu: vao hay ra, chi dinh cho do, da thanh toan chua (mat mang -> mo cua nhu cu)
+        String kq = hoiBackendQuetThe(uid);
+        String hanhDong = docChuoiJson(kq, "act");
+        String d1 = docChuoiJson(kq, "l1"), d2 = docChuoiJson(kq, "l2");
+        if (hanhDong == "deny") {
+          batDauTiengBip(false);
+          hienThongBaoCong(d1, d2, true);
+          thongBaoThe = d1;
+        } else {
+          moCua(ten);
+          thongBaoThe = "XIN CHAO " + ten;
+          if (hanhDong == "open") hienThongBaoCong(d1, d2, false);
+        }
+        daHienThongBaoCong = hanhDong.length() > 0;
       } else {
         dongCua(ten);
         thongBaoThe = ten + " - DONG CUA";
@@ -910,7 +1053,8 @@ void xuLyTheNFC() {
   }
   // Man hinh OLED: chao chu the / canh bao the la / bao dong (4 giay)
   int viTri = timThe(uid);
-  if (viTri != -1) hienManHinhThe(1, viTri >= 0 ? theTen[viTri] : String("Quan tri"));
+  if (daHienThongBaoCong) { /* da hien ket qua tu may chu (vao/ra/thanh toan) */ }
+  else if (viTri != -1) hienManHinhThe(1, viTri >= 0 ? theTen[viTri] : String("Quan tri"));
   else if (dangBaoDong) hienManHinhThe(3, uid);
   else hienManHinhThe(2, uid);
   rfid.PICC_HaltA();
@@ -1139,6 +1283,31 @@ int postBackend(const char* duongDan, const String& json) {
   if (ma != 200) { Serial.printf("[BACKEND] POST %s -> HTTP %d (%lu ms)\n", duongDan, ma, tg); tlsBackend.stop(); }
   else if (tg > 800) Serial.printf("[BACKEND] POST %s cham: %lu ms\n", duongDan, tg);
   return ma;
+}
+
+// Quet the hop le luc cong dong -> hoi may chu (ket noi TLS giu san -> thuong < 1 giay).
+// Tra ve chuoi JSON {"act":"open"|"deny","l1","l2"} hoac "" neu mat mang (ESP32 mo cua nhu cu).
+String hoiBackendQuetThe(const String& uid) {
+  if (!BACKEND_URL[0] || WiFi.status() != WL_CONNECTED) return "";
+  // Hien "dang kiem tra" ngay de nguoi dung biet dang xu ly
+  oled.clearBuffer(); veTieuDe();
+  oled.setFont(u8g2_font_helvB08_tr); veGiua(44, "DANG KIEM TRA...");
+  oled.setFont(u8g2_font_5x7_tr); veGiua(58, "Vao / ra - phi gui xe");
+  oled.sendBuffer();
+  tlsBackend.setInsecure();
+  HTTPClient http;
+  http.setReuse(true);
+  http.setTimeout(6000);
+  if (!http.begin(tlsBackend, String(BACKEND_URL) + "/api/v1/ingest/scan")) return "";
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Key", DEVICE_KEY);
+  unsigned long batDau = millis();
+  int ma = http.POST("{\"uid\":\"" + uid + "\"}");
+  String body = ma == 200 ? http.getString() : String("");
+  http.end();
+  Serial.printf("[CONG] Hoi may chu the %s -> HTTP %d (%lu ms) %s\n", uid.c_str(), ma, millis() - batDau, body.c_str());
+  if (ma != 200) tlsBackend.stop();
+  return body;
 }
 
 // Goi trong loop(): moi lan toi da 1 yeu cau HTTPS (~1 giay) de cac viec khac van chay
