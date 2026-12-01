@@ -32,7 +32,13 @@
     },
     "backgroundColor": "#051524",
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "SmartGarage dùng vị trí của bạn để chỉ đường tới nhà xe."
+        }
+      ]
     ],
     "splash": {
       "image": "./assets/splash-icon.png",

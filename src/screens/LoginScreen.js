@@ -220,12 +220,12 @@ export default function LoginScreen({ device, onModeChange }) {
 
           {/* ===== Liên hệ ===== */}
           <View onLayout={mark('contact')} style={[s.wrap, s.section, { flexDirection: wide ? 'row' : 'column', gap: 28 }]}>
-            <View style={{ flex: 1 }}>
+            <View style={wide ? { flex: 1 } : null}>
               <Text style={s.secKicker}>{tr('LIÊN HỆ')}</Text>
               <Text style={s.secTitle}>{tr('Cần duyệt tài khoản nhanh?')}</Text>
               <Text style={s.secLead}>{tr('Gọi, nhắn Zalo hoặc gửi email kèm tên đăng nhập của bạn — quản trị viên phản hồi trong thời gian sớm nhất.')}</Text>
             </View>
-            <View style={[s.card, { flex: 1, maxWidth: 460 }]}><AdminContact /></View>
+            <View style={[s.card, wide ? { flex: 1, maxWidth: 460 } : { width: '100%' }]}><AdminContact /></View>
           </View>
 
           <View style={s.footer}>
