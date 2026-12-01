@@ -1,18 +1,25 @@
 // =====================================================================
-// App.js — Khung chính của app: tiêu đề, thanh trạng thái kết nối,
-// nội dung tab đang chọn và thanh tab ở dưới cùng.
-// Hai chế độ kết nối (chọn ở tab Cài đặt):
-//   - "Qua Backend":     ESP32 → MQTT → Backend Node.js → REST/WebSocket → App
-//   - "MQTT trực tiếp":  ESP32 → MQTT ⇄ App (WebSocket cổng 9001)
+// App.js — Khung chính: header, trạng thái kết nối, nội dung tab, tab bar
 // =====================================================================
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  faChartPie,
+  faFan,
+  faLightbulb,
+  faShieldHalved,
+  faClockRotateLeft,
+  faGear,
+  faTriangleExclamation,
+  faWarehouse,
+} from '@fortawesome/free-solid-svg-icons';
 import { useMqttDevice } from './src/hooks/useMqttDevice';
 import { useBackendDevice } from './src/hooks/useBackendDevice';
 import { loadMode, saveMode } from './src/services/backendStorage';
-import { colors } from './src/theme';
+import { ThemeProvider, radius, spacing, useTheme } from './src/theme';
+import Icon from './src/components/Icon';
 import OverviewScreen from './src/screens/OverviewScreen';
 import ControlScreen from './src/screens/ControlScreen';
 import LightScreen from './src/screens/LightScreen';
@@ -21,29 +28,31 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
 
 const TABS = [
-  { key: 'overview', icon: '📊', label: 'Tổng quan', Screen: OverviewScreen },
-  { key: 'control', icon: '🌀', label: 'Quạt', Screen: ControlScreen },
-  { key: 'light', icon: '💡', label: 'Đèn', Screen: LightScreen },
-  { key: 'security', icon: '🔐', label: 'An ninh', Screen: SecurityScreen },
-  { key: 'history', icon: '🗂', label: 'Lịch sử', Screen: HistoryScreen },
-  { key: 'settings', icon: '⚙️', label: 'Cài đặt', Screen: SettingsScreen },
+  { key: 'overview', icon: faChartPie, label: 'Tổng quan', Screen: OverviewScreen },
+  { key: 'control', icon: faFan, label: 'Quạt', Screen: ControlScreen },
+  { key: 'light', icon: faLightbulb, label: 'Đèn', Screen: LightScreen },
+  { key: 'security', icon: faShieldHalved, label: 'An ninh', Screen: SecurityScreen },
+  { key: 'history', icon: faClockRotateLeft, label: 'Lịch sử', Screen: HistoryScreen },
+  { key: 'settings', icon: faGear, label: 'Cài đặt', Screen: SettingsScreen },
 ];
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <Root />
+      <ThemeProvider>
+        <Root />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }
 
-// Đọc chế độ đã lưu, rồi dựng đúng component (mỗi chế độ dùng một hook riêng)
 function Root() {
+  const { colors } = useTheme();
   const [mode, setMode] = useState(null);
   useEffect(() => {
     loadMode().then(setMode);
   }, []);
-  if (!mode) return <View style={s.safe} />;
+  if (!mode) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
   const changeMode = async (m) => {
     await saveMode(m);
     setMode(m);
@@ -60,10 +69,11 @@ function MqttMain({ onModeChange }) {
 }
 
 function Shell({ device, onModeChange }) {
+  const { colors, isDark } = useTheme();
+  const s = useMemo(() => makeShellStyles(colors), [colors]);
   const [tab, setTab] = useState(device.configured ? 'overview' : 'settings');
   const [refreshing, setRefreshing] = useState(false);
 
-  // Lần đầu mở app chưa cấu hình -> đưa thẳng vào Cài đặt (chờ đọc xong bộ nhớ)
   const firstLoad = useRef(true);
   const loaded = device.mode === 'backend' ? device.backend !== null : device.settings !== null;
   useEffect(() => {
@@ -76,7 +86,6 @@ function Shell({ device, onModeChange }) {
   const current = TABS.find((t) => t.key === tab);
   const Screen = current.Screen;
 
-  // Kéo xuống: thử kết nối lại broker ngay (dữ liệu MQTT tự đẩy về, không cần tải lại)
   const onRefresh = () => {
     setRefreshing(true);
     device.reconnect();
@@ -85,50 +94,73 @@ function Shell({ device, onModeChange }) {
 
   const configured = device.configured;
   let banner = '';
-  if (configured && device.mode === 'backend' && !device.wsOnline) banner = '⚠ Mất kết nối Backend — đang tự kết nối lại. Dữ liệu bên dưới là dữ liệu cuối cùng.';
-  else if (configured && !device.brokerOnline) banner = '⚠ Mất kết nối MQTT Broker — đang tự kết nối lại. Dữ liệu bên dưới là dữ liệu cuối cùng.';
-  else if (configured && !device.deviceOnline) banner = '⚠ ESP32 không gửi dữ liệu (offline) — đang hiển thị dữ liệu cuối cùng.';
+  if (configured && device.mode === 'backend' && !device.wsOnline) {
+    banner = 'Mất kết nối Backend — đang tự kết nối lại. Đang hiển thị dữ liệu cuối cùng.';
+  } else if (configured && !device.brokerOnline) {
+    banner = 'Mất kết nối MQTT Broker — đang tự kết nối lại. Đang hiển thị dữ liệu cuối cùng.';
+  } else if (configured && !device.deviceOnline) {
+    banner = 'ESP32 không gửi dữ liệu (offline) — đang hiển thị dữ liệu cuối cùng.';
+  }
 
   return (
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
-      <StatusBar style="light" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+
       <View style={s.header}>
-        <View>
-          <Text style={s.eyebrow}>IOT CONTROL CENTER</Text>
-          <Text style={s.title}>ESP32 Smart Garage</Text>
+        <View style={s.brandRow}>
+          <View style={s.brandMark}>
+            <Icon icon={faWarehouse} size={16} color={colors.cyan} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.eyebrow}>SMART GARAGE</Text>
+            <Text style={s.title}>IoT Control</Text>
+          </View>
         </View>
-        <View style={{ gap: 4, alignItems: 'flex-end' }}>
+        <View style={s.statusStack}>
           {device.mode === 'backend' ? <StatusPill ok={device.wsOnline} label="Backend" /> : null}
           <StatusPill ok={device.brokerOnline} label="Broker" />
           <StatusPill ok={device.deviceOnline} label="ESP32" />
         </View>
       </View>
 
-      {/* Thanh cảnh báo khi mất mạng — dữ liệu cũ vẫn giữ trên màn hình */}
       {banner ? (
         <View style={s.offline}>
-          <Text style={s.offlineText}>{banner}</Text>
-          {!device.brokerOnline && device.conn.detail ? <Text style={[s.offlineText, { opacity: 0.8 }]}>{device.conn.detail}</Text> : null}
+          <Icon icon={faTriangleExclamation} size={14} color={colors.red} style={{ marginTop: 1 }} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.offlineText}>{banner}</Text>
+            {!device.brokerOnline && device.conn.detail ? (
+              <Text style={[s.offlineText, { opacity: 0.75, marginTop: 4 }]}>{device.conn.detail}</Text>
+            ) : null}
+          </View>
         </View>
       ) : null}
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ padding: 14, paddingBottom: 30 }}
+        contentContainerStyle={{ padding: spacing.lg, paddingBottom: 36 }}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.cyan} />}
       >
         <Screen device={device} onModeChange={onModeChange} />
       </ScrollView>
 
-      <SafeAreaView edges={['bottom']} style={s.tabbar}>
-        <View style={{ flexDirection: 'row' }}>
+      <SafeAreaView edges={['bottom']} style={s.tabbarWrap}>
+        <View style={s.tabbar}>
           {TABS.map((t) => {
             const active = t.key === tab;
             return (
-              <Pressable key={t.key} onPress={() => setTab(t.key)} style={s.tabBtn}>
-                <Text style={{ fontSize: 19, opacity: active ? 1 : 0.55 }}>{t.icon}</Text>
-                <Text style={[s.tabLabel, active && { color: colors.cyan }]}>{t.label}</Text>
+              <Pressable
+                key={t.key}
+                onPress={() => setTab(t.key)}
+                style={[s.tabBtn, active && s.tabBtnActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+              >
+                <Icon icon={t.icon} size={16} color={active ? colors.cyan : colors.mutedSoft} />
+                <Text style={[s.tabLabel, active && s.tabLabelActive]} numberOfLines={1}>
+                  {t.label}
+                </Text>
               </Pressable>
             );
           })}
@@ -139,25 +171,96 @@ function Shell({ device, onModeChange }) {
 }
 
 function StatusPill({ ok, label }) {
+  const { colors } = useTheme();
+  const s = useMemo(() => makeShellStyles(colors), [colors]);
   return (
-    <View style={[s.pill, { borderColor: ok ? '#285d51' : '#743447' }]}>
+    <View
+      style={[
+        s.pill,
+        {
+          borderColor: ok ? colors.greenBorder : colors.redBorder,
+          backgroundColor: ok ? colors.greenSoft : colors.redSoft,
+        },
+      ]}
+    >
       <View style={[s.dot, { backgroundColor: ok ? colors.green : colors.red }]} />
-      <Text style={s.pillText}>{label}</Text>
+      <Text style={[s.pillText, { color: ok ? colors.green : colors.red }]}>{label}</Text>
     </View>
   );
 }
 
-const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.bg },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10 },
-  eyebrow: { color: colors.cyan, fontSize: 10, letterSpacing: 2, fontWeight: '800' },
-  title: { color: colors.text, fontSize: 22, fontWeight: '800', marginTop: 2 },
-  pill: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 99, paddingHorizontal: 9, paddingVertical: 3 },
-  dot: { width: 8, height: 8, borderRadius: 4, marginRight: 6 },
-  pillText: { color: colors.text, fontSize: 12, fontWeight: '600' },
-  offline: { backgroundColor: '#421d2a', marginHorizontal: 14, borderRadius: 12, padding: 10, borderWidth: 1, borderColor: '#743447' },
-  offlineText: { color: '#ffabb6', fontSize: 12 },
-  tabbar: { backgroundColor: '#101a2c', borderTopWidth: 1, borderTopColor: colors.line },
-  tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 8 },
-  tabLabel: { color: colors.muted, fontSize: 10, marginTop: 2, fontWeight: '600' },
-});
+function makeShellStyles(colors) {
+  return StyleSheet.create({
+    safe: { flex: 1, backgroundColor: colors.bg },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: spacing.lg,
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.md,
+      gap: 12,
+    },
+    brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
+    brandMark: {
+      width: 42,
+      height: 42,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.cyanSoft,
+      borderWidth: 1,
+      borderColor: colors.cyanBorder,
+    },
+    eyebrow: { color: colors.cyan, fontSize: 10, letterSpacing: 1.8, fontWeight: '800' },
+    title: { color: colors.text, fontSize: 20, fontWeight: '800', marginTop: 1, letterSpacing: -0.3 },
+    statusStack: { gap: 5, alignItems: 'flex-end' },
+    pill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderWidth: 1,
+      borderRadius: radius.full,
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+    },
+    dot: { width: 7, height: 7, borderRadius: 4, marginRight: 6 },
+    pillText: { fontSize: 11, fontWeight: '700' },
+    offline: {
+      backgroundColor: colors.redSoft,
+      marginHorizontal: spacing.lg,
+      borderRadius: radius.md,
+      padding: 12,
+      borderWidth: 1,
+      borderColor: colors.redBorder,
+      flexDirection: 'row',
+      gap: 10,
+      alignItems: 'flex-start',
+      marginBottom: 4,
+    },
+    offlineText: { color: colors.offlineText, fontSize: 12, lineHeight: 17 },
+    tabbarWrap: {
+      backgroundColor: colors.tabBar,
+      borderTopWidth: 1,
+      borderTopColor: colors.line,
+      ...colors.shadow,
+    },
+    tabbar: {
+      flexDirection: 'row',
+      paddingHorizontal: 6,
+      paddingTop: 6,
+      paddingBottom: 4,
+    },
+    tabBtn: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 8,
+      borderRadius: 12,
+      gap: 4,
+    },
+    tabBtnActive: {
+      backgroundColor: colors.cyanSoft,
+    },
+    tabLabel: { color: colors.mutedSoft, fontSize: 9, fontWeight: '600' },
+    tabLabelActive: { color: colors.cyan, fontWeight: '700' },
+  });
+}
