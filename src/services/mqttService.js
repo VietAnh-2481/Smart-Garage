@@ -9,6 +9,10 @@
 import Paho from 'paho-mqtt';
 import { MQTT_OPTIONS } from '../config';
 
+// Bản web chạy trên https (Vercel): trình duyệt chỉ cho mở WebSocket bảo mật (wss),
+// nên tự bật TLS. Trên điện thoại / http thì dùng ws thường như cũ.
+const PAGE_IS_HTTPS = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+
 export const ConnState = {
   IDLE: 'IDLE',
   CONNECTING: 'CONNECTING',
@@ -21,8 +25,8 @@ export const ConnState = {
 function explainError(err) {
   const msg = (err && (err.errorMessage || err.message)) || 'Lỗi không xác định';
   if (/not authori[sz]ed|bad user|code 4|code 5|AMQJS0006/i.test(msg)) return 'Sai tài khoản/mật khẩu MQTT hoặc không được phép';
-  if (/timed out|timeout|AMQJS0016/i.test(msg)) return 'Hết thời gian chờ — kiểm tra IP, cổng 9001, tường lửa';
-  if (/socket|AMQJS0007|AMQJS0008/i.test(msg)) return 'Không mở được WebSocket tới broker (sai IP/cổng hoặc khác mạng)';
+  if (/timed out|timeout|AMQJS0016/i.test(msg)) return 'Hết thời gian chờ — kiểm tra địa chỉ, cổng, TLS, Internet';
+  if (/socket|AMQJS0007|AMQJS0008/i.test(msg)) return 'Không vào được broker: sai tài khoản/mật khẩu MQTT, hoặc sai địa chỉ/cổng/TLS';
   return msg;
 }
 
@@ -58,9 +62,10 @@ export class MqttService {
 
   openConnection() {
     const { host, port, username, password } = this.settings;
+    const path = this.settings.path || '/mqtt';
     // clientId phải duy nhất trên broker -> thêm số ngẫu nhiên
     const clientId = 'rn-app-' + Math.random().toString(16).slice(2, 10);
-    const client = new Paho.Client(host.trim(), Number(port), '/mqtt', clientId);
+    const client = new Paho.Client(host.trim(), Number(port), path, clientId);
     this.client = client;
 
     client.onConnectionLost = (res) => {
@@ -90,7 +95,7 @@ export class MqttService {
     client.connect({
       userName: username.trim(),
       password,
-      useSSL: false,
+      useSSL: this.useTls(),
       timeout: MQTT_OPTIONS.connectTimeoutSec,
       keepAliveInterval: MQTT_OPTIONS.keepAliveSec,
       cleanSession: true,
@@ -98,7 +103,7 @@ export class MqttService {
         if (client !== this.client) return;
         this.retryCount = 0;
         this.setState(ConnState.CONNECTED);
-        this.onLog(`Đã kết nối broker ws://${host}:${port}`, 'KET_NOI');
+        this.onLog(`Đã kết nối broker ${this.useTls() ? 'wss' : 'ws'}://${host}:${port}`, 'KET_NOI');
         // Subscribe (lại) toàn bộ topic
         this.subscriptions.forEach((qos, topic) => this.doSubscribe(topic, qos));
       },
@@ -109,6 +114,11 @@ export class MqttService {
         this.scheduleReconnect(why);
       },
     });
+  }
+
+  // TLS (wss): khi cấu hình yêu cầu (EMQX Cloud) hoặc trang web đang chạy https
+  useTls() {
+    return !!this.settings?.tls || PAGE_IS_HTTPS;
   }
 
   // Tự kết nối lại với thời gian chờ tăng dần (exponential backoff)

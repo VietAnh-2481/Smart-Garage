@@ -1,9 +1,9 @@
-// /api/v1/devices/esp32 — trạng thái, lịch sử, gửi lệnh (đều cần đăng nhập)
+// /api/v1/devices/esp32 — trạng thái, cấu hình realtime, lịch sử, gửi lệnh (đều cần đăng nhập)
 const express = require('express');
 const config = require('../config');
-const { db } = require('../db');
+const { query, TS } = require('../db');
 const { requireAuth } = require('../auth');
-const bridge = require('../mqttBridge');
+const { publishOnce } = require('../mqttPublish');
 const { validateControl, validateSecurity } = require('../validate');
 
 const router = express.Router();
@@ -12,56 +12,110 @@ router.use(requireAuth);
 // Đọc tham số limit an toàn (1..max)
 const limitOf = (v, def, max) => Math.min(Math.max(parseInt(v, 10) || def, 1), max);
 
-// GET /api/v1/devices/esp32/state — trạng thái mới nhất + tình trạng kết nối
-router.get('/esp32/state', (req, res) => {
-  res.json({ ok: true, ...bridge.health(), state: bridge.live.state });
+async function readDevice() {
+  const row = (await query('SELECT state, updated_at FROM device_state WHERE id = 1'))[0];
+  if (!row) return { state: null, lastStateAt: null, deviceOnline: false };
+  const t = new Date(row.updated_at).getTime();
+  return { state: row.state, lastStateAt: t, deviceOnline: Date.now() - t < config.deviceStaleMs };
+}
+
+// GET /api/v1/devices/esp32/state — trạng thái mới nhất (ESP32 gửi lên 30 giây/lần)
+router.get('/esp32/state', async (req, res) => {
+  res.json({ ok: true, ...(await readDevice()) });
+});
+
+// GET /api/v1/devices/esp32/mqtt-config — thông tin để app nhận REALTIME thẳng từ broker
+// Tài khoản trả về chỉ có quyền ĐỌC (subscribe); chỉ cấp cho người đã đăng nhập.
+router.get('/esp32/mqtt-config', (req, res) => {
+  const u = new URL(config.mqttWeb.url);
+  res.json({
+    ok: true,
+    host: u.hostname,
+    port: Number(u.port) || (u.protocol === 'wss:' ? 443 : 80),
+    path: u.pathname || '/mqtt',
+    tls: u.protocol === 'wss:',
+    username: config.mqttWeb.username,
+    password: config.mqttWeb.password,
+    topics: config.topics,
+  });
 });
 
 // GET /api/v1/devices/esp32/telemetry?limit=100 — lịch sử cảm biến (mới nhất trước)
-router.get('/esp32/telemetry', (req, res) => {
-  const rows = db.prepare('SELECT * FROM telemetry ORDER BY id DESC LIMIT ?').all(limitOf(req.query.limit, 100, 1000));
+router.get('/esp32/telemetry', async (req, res) => {
+  const rows = await query(
+    `SELECT id, ${TS}, temp, hum, fan, mode, armed, alarm, ring_on, motion, door, slot FROM telemetry ORDER BY id DESC LIMIT $1`,
+    [limitOf(req.query.limit, 100, 1000)]
+  );
   res.json({ ok: true, count: rows.length, data: rows });
 });
 
 // GET /api/v1/devices/esp32/events?limit=50&type=RFID
-router.get('/esp32/events', (req, res) => {
+//   Admin: xem toàn bộ nhật ký. Người dùng (client): chỉ thấy lượt quẹt thẻ của THẺ MÌNH.
+router.get('/esp32/events', async (req, res) => {
   const limit = limitOf(req.query.limit, 50, 500);
-  const rows = req.query.type
-    ? db.prepare('SELECT * FROM events WHERE type = ? ORDER BY id DESC LIMIT ?').all(String(req.query.type), limit)
-    : db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(limit);
-  res.json({ ok: true, count: rows.length, data: rows });
+  const where = [];
+  const args = [];
+  if (req.query.type) { args.push(String(req.query.type)); where.push(`type = $${args.length}`); }
+  if (req.user.role !== 'admin') {
+    args.push(req.user.id);
+    where.push(`uid IS NOT NULL AND uid IN (SELECT uid FROM cards WHERE owner_id = $${args.length})`);
+  }
+  args.push(limit);
+  const rows = await query(
+    `SELECT id, ${TS}, type, msg FROM events ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT $${args.length}`,
+    args
+  );
+  res.json({ ok: true, count: rows.length, data: rows, scope: req.user.role === 'admin' ? 'all' : 'mine' });
 });
 
 // GET /api/v1/devices/esp32/commands?limit=50 — lịch sử lệnh
-router.get('/esp32/commands', (req, res) => {
-  const rows = db.prepare('SELECT * FROM commands ORDER BY id DESC LIMIT ?').all(limitOf(req.query.limit, 50, 500));
-  res.json({ ok: true, count: rows.length, data: rows });
+//   Admin: lệnh của mọi người. Người dùng: chỉ lệnh do chính mình gửi.
+router.get('/esp32/commands', async (req, res) => {
+  const limit = limitOf(req.query.limit, 50, 500);
+  const rows = req.user.role === 'admin'
+    ? await query(`SELECT id, ${TS}, username, topic, payload, status, error FROM commands ORDER BY id DESC LIMIT $1`, [limit])
+    : await query(`SELECT id, ${TS}, username, topic, payload, status, error FROM commands WHERE username = $1 ORDER BY id DESC LIMIT $2`,
+        [req.user.username, limit]);
+  res.json({ ok: true, count: rows.length, data: rows, scope: req.user.role === 'admin' ? 'all' : 'mine' });
 });
 
 // GET /api/v1/devices/esp32/stats — thống kê 24 giờ
-router.get('/esp32/stats', (req, res) => {
-  const s = db
-    .prepare(
-      `SELECT COUNT(*) n, ROUND(MIN(temp),1) minTemp, ROUND(MAX(temp),1) maxTemp, ROUND(AVG(temp),1) avgTemp, ROUND(AVG(hum),0) avgHum
-       FROM telemetry WHERE ts >= datetime('now','localtime','-1 day')`
-    )
-    .get();
-  const alarms = db.prepare(`SELECT COUNT(*) n FROM events WHERE type='BAO_DONG' AND ts >= datetime('now','localtime','-1 day')`).get().n;
-  res.json({ ok: true, data: { ...s, alarms } });
+router.get('/esp32/stats', async (req, res) => {
+  const [s] = await query(
+    `SELECT COUNT(*)::int AS n, ROUND(MIN(temp)::numeric,1)::float AS "minTemp", ROUND(MAX(temp)::numeric,1)::float AS "maxTemp",
+            ROUND(AVG(temp)::numeric,1)::float AS "avgTemp", ROUND(AVG(hum)::numeric,0)::float AS "avgHum"
+     FROM telemetry WHERE ts >= now() - interval '1 day'`
+  );
+  const [a] = await query(`SELECT COUNT(*)::int AS n FROM events WHERE type = 'BAO_DONG' AND ts >= now() - interval '1 day'`);
+  res.json({ ok: true, data: { ...s, alarms: a.n } });
 });
 
+// Kiểm tra lệnh -> kiểm tra ESP32 online -> publish QoS 1 -> ghi lịch sử lệnh
 async function sendCommand(req, res, topic, check) {
   const v = check(req.body);
   if (!v.ok) return res.status(400).json({ ok: false, error: v.error });
-  try {
-    const cmd = await bridge.publishCommand(topic, v.value, req.user.username);
-    res.status(202).json({ ok: true, command: cmd });
-  } catch (e) {
-    res.status(e.status || 500).json({ ok: false, error: e.message });
+  const payload = JSON.stringify(v.value);
+  const log = (status, error = null) =>
+    query('INSERT INTO commands (username, topic, payload, status, error) VALUES ($1,$2,$3,$4,$5) RETURNING id', [
+      req.user.username, topic, payload, status, error,
+    ]);
+
+  const dev = await readDevice();
+  if (!dev.deviceOnline) {
+    await log('failed', 'ESP32 offline');
+    return res.status(409).json({ ok: false, error: 'ESP32 đang offline' });
   }
+  try {
+    await publishOnce(topic, v.value);
+  } catch (e) {
+    await log('failed', e.message);
+    return res.status(e.status || 502).json({ ok: false, error: e.message });
+  }
+  const [row] = await log('sent');
+  res.status(202).json({ ok: true, command: { id: row.id, topic, payload: v.value } });
 }
 
-// POST /api/v1/devices/esp32/control  {"fan":true} | {"mode":"AUTO"} | {"ringMode":"ON"} | hẹn giờ
+// POST /api/v1/devices/esp32/control  {"fan":true} | {"mode":"AUTO"} | {"ringMode":"ON"} | {"door":"OPEN"} | hẹn giờ
 router.post('/esp32/control', (req, res) => sendCommand(req, res, config.topics.cmdControl, validateControl));
 
 // POST /api/v1/devices/esp32/security  {"armed":true}

@@ -1,87 +1,159 @@
-// Các khối giao diện dùng chung — theo theme light/dark
-import React, { useMemo } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import { darkColors, radius, spacing, useTheme } from '../theme';
-import Icon from './Icon';
+// =====================================================================
+// ui.js — Các khối giao diện dùng chung (tông sáng).
+//   Card     : thẻ nội dung, hiện dần; collapsible = bấm tiêu đề để mở/thu gọn;
+//              square = góc gần vuông (dùng cho bảng/danh sách), mặc định bo 14 px
+//   Button   : primary (màu nhấn) · normal (viền) · danger (chữ đỏ); nhún nhẹ khi bấm
+//   Hint     : 1 dòng gợi ý ngắn
+//   isAdmin  : người đang dùng có quyền xem chi tiết kỹ thuật không
+// =====================================================================
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, LayoutAnimation, Platform, Pressable, StyleSheet, Switch, Text, UIManager, View } from 'react-native';
+import { colors, radius } from '../theme';
+import { tr } from '../i18n';
 
-function useUiStyles() {
-  const { colors } = useTheme();
-  return useMemo(() => makeStyles(colors), [colors]);
+const NATIVE = Platform.OS !== 'web';
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-export function Card({ title, icon, right, children, style, accent }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
+// Chi tiết kỹ thuật (chân GPIO, kết nối, nhật ký...) chỉ dành cho admin.
+// Chế độ MQTT trực tiếp không có đăng nhập -> coi như người phát triển.
+export const isAdmin = (device) => device?.mode === 'mqtt' || device?.user?.role === 'admin';
+
+// Hiện dần + trượt nhẹ lên khi xuất hiện
+export function FadeIn({ children, delay = 0, style }) {
+  const a = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(a, { toValue: 1, duration: 280, delay, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }).start();
+  }, [a, delay]);
   return (
-    <View style={[styles.card, colors.shadow, accent && { borderColor: accent }, style]}>
-      {(title || right || icon) && (
-        <View style={styles.cardHead}>
-          <View style={styles.cardTitleRow}>
-            {icon ? (
-              <View style={[styles.iconBadge, accent && { backgroundColor: accent + '22', borderColor: accent + '55' }]}>
-                <Icon icon={icon} size={13} color={accent || colors.cyan} />
-              </View>
-            ) : null}
-            {title ? <Text style={styles.cardTitle}>{title}</Text> : null}
-          </View>
-          {right}
-        </View>
-      )}
+    <Animated.View style={[style, { opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }]}>
       {children}
-    </View>
+    </Animated.View>
   );
 }
 
-export function Tag({ text, on = true, danger = false }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
-  const bg = danger ? colors.redSoft : on ? colors.greenSoft : colors.tagIdleBg;
-  const fg = danger ? colors.red : on ? colors.green : colors.muted;
-  const border = danger ? colors.redBorder : on ? colors.greenBorder : colors.line;
+// Rê chuột vào (máy tính): khối nổi nhẹ lên + bóng đổ + một vệt sáng lướt qua.
+// Điện thoại không có rê chuột nên không ảnh hưởng.
+export function HoverLift({ children, style, outerStyle, lift = 5, disabled = false }) {
+  const v = useRef(new Animated.Value(0)).current;
+  const shine = useRef(new Animated.Value(0)).current;
+  const [w, setW] = useState(260);
+  const [hover, setHover] = useState(false);
+  const enter = () => {
+    if (disabled) return;
+    setHover(true);
+    Animated.spring(v, { toValue: 1, speed: 18, bounciness: 7, useNativeDriver: NATIVE }).start();
+    shine.setValue(0);
+    Animated.timing(shine, { toValue: 1, duration: 750, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }).start();
+  };
+  const leave = () => {
+    setHover(false);
+    Animated.spring(v, { toValue: 0, speed: 18, bounciness: 4, useNativeDriver: NATIVE }).start();
+  };
   return (
-    <View style={[styles.tag, { backgroundColor: bg, borderColor: border }]}>
+    <Pressable onHoverIn={enter} onHoverOut={leave} style={[{ cursor: 'auto' }, outerStyle]}>
+      <Animated.View
+        onLayout={(e) => setW(e.nativeEvent.layout.width)}
+        style={[style, { overflow: 'hidden', transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -lift] }) }, { scale: v.interpolate({ inputRange: [0, 1], outputRange: [1, 1.012] }) }] },
+          hover && styles.hoverShadow]}
+      >
+        {children}
+        <Animated.View pointerEvents="none" style={[styles.shine, {
+          opacity: shine.interpolate({ inputRange: [0, 0.15, 0.85, 1], outputRange: [0, 1, 1, 0] }),
+          transform: [{ translateX: shine.interpolate({ inputRange: [0, 1], outputRange: [-140, w + 80] }) }, { rotate: '18deg' }],
+        }]} />
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+// Thẻ nội dung (rê chuột: nổi nhẹ + lướt sáng)
+export function Card({ title, right, children, style, collapsible = false, defaultOpen = true, square = false }) {
+  const [open, setOpen] = useState(!collapsible || defaultOpen);
+  const toggle = () => {
+    if (NATIVE) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setOpen((v) => !v);
+  };
+  const head = (title || right) && (
+    <View style={[styles.cardHead, !open && { marginBottom: 0 }]}>
+      {title ? (
+        <View style={{ flexShrink: 1 }}>
+          <Text style={styles.cardTitle}>{title}</Text>
+        </View>
+      ) : <View />}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        {right}
+        {collapsible ? <FlipPill open={open} /> : null}
+      </View>
+    </View>
+  );
+  return (
+    <FadeIn style={{ marginBottom: (StyleSheet.flatten(style)?.marginBottom ?? 16) }}>
+      <HoverLift lift={3} style={[styles.card, square && styles.cardSquare, style, { marginBottom: 0 }]}>
+        {collapsible ? <Pressable onPress={toggle} hitSlop={6}>{head}</Pressable> : head}
+        {open ? <FadeIn>{children}</FadeIn> : null}
+      </HoverLift>
+    </FadeIn>
+  );
+}
+
+// Viên "Xem thêm / Thu gọn": khi bấm lật ngược theo chiều dọc (như lật thẻ) rồi hiện chữ mới
+export function FlipPill({ open }) {
+  const flip = useRef(new Animated.Value(open ? 1 : 0)).current;
+  const [shown, setShown] = useState(open);
+  useEffect(() => {
+    if (shown === open) return;
+    Animated.timing(flip, { toValue: 0.5, duration: 140, easing: Easing.in(Easing.quad), useNativeDriver: NATIVE }).start(() => {
+      setShown(open);
+      flip.setValue(0.5);
+      Animated.timing(flip, { toValue: open ? 1 : 0, duration: 160, easing: Easing.out(Easing.back(2)), useNativeDriver: NATIVE }).start();
+    });
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rotateX = flip.interpolate({ inputRange: [0, 0.5, 1], outputRange: ['0deg', '90deg', '0deg'] });
+  return (
+    <Animated.View style={[styles.pill, shown && styles.pillOpen, { transform: [{ perspective: 400 }, { rotateX }] }]}>
+      <Text style={[styles.pillText, shown && { color: colors.muted }]}>{shown ? tr('Thu gọn') : tr('Xem thêm')}</Text>
+      <View style={[styles.pillArrow, shown && { transform: [{ scaleY: -1 }], borderTopColor: colors.muted }]} />
+    </Animated.View>
+  );
+}
+
+// 1 dòng gợi ý thao tác ngắn
+export function Hint({ children, style }) {
+  return <Text style={[styles.hint, style]}>{children}</Text>;
+}
+
+// Nhãn trạng thái nhỏ: chấm màu + chữ
+export function Tag({ text, on = true, danger = false }) {
+  const fg = danger ? colors.red : on ? colors.green : colors.muted;
+  const bg = danger ? colors.redSoft : on ? colors.greenSoft : colors.sunken;
+  return (
+    <View style={[styles.tag, { backgroundColor: bg }]}>
       <View style={[styles.tagDot, { backgroundColor: fg }]} />
       <Text style={[styles.tagText, { color: fg }]}>{text}</Text>
     </View>
   );
 }
 
-export function Metric({ label, value, unit, sub, color, icon }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
-  const valueColor = color || colors.text;
+// Ô số liệu (góc gần vuông, số to)
+export function Metric({ label, value, unit, sub, color = colors.text }) {
   return (
-    <View style={[styles.metric, colors.shadow]}>
-      <View style={styles.metricTop}>
-        {icon ? (
-          <View style={[styles.metricIcon, { backgroundColor: valueColor + '18' }]}>
-            <Icon icon={icon} size={14} color={valueColor} />
-          </View>
-        ) : null}
-        <Text style={styles.metricLabel}>{label}</Text>
-      </View>
-      <Text style={[styles.metricValue, { color: valueColor }]} numberOfLines={1}>
+    <FadeIn style={styles.metric}>
+      <Text style={styles.metricLabel}>{label}</Text>
+      <Text style={[styles.metricValue, { color }]}>
         {value}
         {unit ? <Text style={styles.metricUnit}> {unit}</Text> : null}
       </Text>
-      {sub ? <Text style={styles.sub} numberOfLines={1}>{sub}</Text> : null}
-    </View>
+      {sub ? <Text style={styles.sub}>{sub}</Text> : null}
+    </FadeIn>
   );
 }
 
+// Nhóm nút chọn 1 trong nhiều (AUTO / MANUAL ...) kiểu "segmented control"
 export function Segmented({ options, value, onChange, disabled }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
   return (
-    <View style={styles.segment}>
+    <View style={[styles.segment, disabled && { opacity: 0.55 }]}>
       {options.map((o) => {
         const active = o.value === value;
         return (
@@ -89,17 +161,9 @@ export function Segmented({ options, value, onChange, disabled }) {
             key={o.value}
             disabled={disabled}
             onPress={() => onChange(o.value)}
-            style={[styles.segmentBtn, active && styles.segmentActive, disabled && { opacity: 0.45 }]}
+            style={({ hovered }) => [styles.segmentBtn, active && styles.segmentActive, hovered && !active && { backgroundColor: colors.hover }]}
           >
-            {o.icon ? (
-              <Icon
-                icon={o.icon}
-                size={12}
-                color={active ? colors.text : colors.muted}
-                style={{ marginRight: 6 }}
-              />
-            ) : null}
-            <Text style={[styles.segmentText, active && { color: colors.text }]}>{o.label}</Text>
+            <Text style={[styles.segmentText, active && { color: colors.onDark }]}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -107,47 +171,33 @@ export function Segmented({ options, value, onChange, disabled }) {
   );
 }
 
-export function Button({ title, onPress, disabled, variant = 'normal', loading, icon }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
-  const isPrimary = variant === 'primary';
-  const isDanger = variant === 'danger';
-  const bg = isDanger ? colors.buttonDanger : isPrimary ? colors.buttonPrimary : colors.button;
-  const border = isDanger ? colors.redBorder : isPrimary ? colors.greenBorder : colors.line;
-  const fg = isDanger ? colors.buttonDangerText : isPrimary ? colors.buttonPrimaryText : colors.text;
-
+// Nút: primary = nền màu nhấn · normal = viền · danger = chữ đỏ
+export function Button({ title, onPress, disabled, variant = 'normal', loading }) {
+  const v = {
+    primary: { bg: colors.accent, border: colors.accent, fg: '#FFFFFF' },
+    danger: { bg: colors.redSoft, border: colors.redLine, fg: colors.red },
+    normal: { bg: colors.surfaceAlt, border: colors.lineStrong, fg: colors.text },
+  }[variant] || {};
+  const scale = useRef(new Animated.Value(1)).current;
+  const to = (x) => Animated.spring(scale, { toValue: x, speed: 40, bounciness: 6, useNativeDriver: NATIVE }).start();
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled || loading}
-      style={({ pressed }) => [
-        styles.button,
-        { backgroundColor: bg, borderColor: border, opacity: disabled ? 0.4 : pressed ? 0.78 : 1 },
-      ]}
-    >
-      {loading ? (
-        <ActivityIndicator color={fg} />
-      ) : (
-        <View style={styles.buttonInner}>
-          {icon ? <Icon icon={icon} size={14} color={fg} /> : null}
-          <Text style={[styles.buttonText, { color: fg }]}>{title}</Text>
-        </View>
-      )}
-    </Pressable>
+    <Animated.View style={{ transform: [{ scale }], marginBottom: 10 }}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={() => to(0.98)}
+        onPressOut={() => to(1)}
+        disabled={disabled || loading}
+        style={({ hovered }) => [styles.button, { backgroundColor: v.bg, borderColor: v.border, opacity: disabled ? 0.45 : hovered ? 0.88 : 1 }]}
+      >
+        {loading ? <ActivityIndicator color={v.fg} /> : <Text style={[styles.buttonText, { color: v.fg }]}>{title}</Text>}
+      </Pressable>
+    </Animated.View>
   );
 }
 
-export function Row({ label, sub, right, icon, iconColor }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
-  const tint = iconColor || colors.cyan;
+export function Row({ label, sub, right }) {
   return (
     <View style={styles.row}>
-      {icon ? (
-        <View style={[styles.rowIcon, { backgroundColor: tint + '18' }]}>
-          <Icon icon={icon} size={13} color={tint} />
-        </View>
-      ) : null}
       <View style={{ flex: 1 }}>
         <Text style={styles.rowLabel}>{label}</Text>
         {sub ? <Text style={styles.sub}>{sub}</Text> : null}
@@ -158,241 +208,61 @@ export function Row({ label, sub, right, icon, iconColor }) {
 }
 
 export function Toggle({ value, onValueChange, disabled }) {
-  const { colors } = useTheme();
   return (
     <Switch
       value={!!value}
       onValueChange={onValueChange}
       disabled={disabled}
-      trackColor={{ false: colors.switchTrackOff, true: colors.green }}
-      thumbColor="#fff"
-      ios_backgroundColor={colors.switchTrackOff}
+      trackColor={{ false: colors.lineStrong, true: colors.accent }}
+      thumbColor="#FFFFFF"
+      activeThumbColor="#FFFFFF"
     />
   );
 }
 
-export function Field({ label, error, icon, ...props }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
-  return (
-    <View style={styles.field}>
-      <View style={styles.fieldLabelRow}>
-        {icon ? <Icon icon={icon} size={11} color={colors.muted} style={{ marginRight: 6 }} /> : null}
-        <Text style={styles.sub}>{label}</Text>
-      </View>
-      <TextInput
-        {...props}
-        autoCapitalize="none"
-        autoCorrect={false}
-        placeholderTextColor={colors.mutedSoft}
-        style={[styles.input, error && { borderColor: colors.red }]}
-      />
-      {error ? <Text style={styles.fieldError}>{error}</Text> : null}
-    </View>
-  );
-}
-
-export function EmptyState({ icon, title, message }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
-  return (
-    <Card>
-      <View style={styles.empty}>
-        {icon ? (
-          <View style={styles.emptyIcon}>
-            <Icon icon={icon} size={22} color={colors.cyan} />
-          </View>
-        ) : null}
-        {title ? <Text style={styles.emptyTitle}>{title}</Text> : null}
-        {message ? <Text style={styles.muted}>{message}</Text> : null}
-      </View>
-    </Card>
-  );
-}
-
-export function AlertBanner({ icon, title, message, tone = 'danger' }) {
-  const { colors } = useTheme();
-  const styles = useUiStyles();
-  const isWarn = tone === 'warning';
-  const bg = isWarn ? colors.orangeSoft : colors.redSoft;
-  const border = isWarn ? colors.orangeBorder : colors.redBorder;
-  const fg = isWarn ? colors.orange : colors.red;
-  return (
-    <View style={[styles.alert, { backgroundColor: bg, borderColor: border }]}>
-      <View style={styles.alertHead}>
-        {icon ? <Icon icon={icon} size={16} color={fg} /> : null}
-        {title ? <Text style={[styles.alertTitle, { color: fg }]}>{title}</Text> : null}
-      </View>
-      {message ? (
-        <Text style={[styles.alertMsg, { color: isWarn ? colors.alertWarnText : colors.alertDangerText }]}>
-          {message}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
-/** Hook styles theo theme — dùng ở screen khi cần styles.muted / styles.sub */
-export function useStyles() {
-  return useUiStyles();
-}
-
-/** Giữ export `styles` tĩnh tối thiểu cho import cũ — ưu tiên useStyles() */
-export const styles = makeStyles(darkColors);
-
-function makeStyles(colors) {
-  return StyleSheet.create({
-    card: {
-      backgroundColor: colors.card,
-      borderColor: colors.line,
-      borderWidth: 1,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
-      marginBottom: spacing.md,
-    },
-    cardHead: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: spacing.md,
-      gap: 10,
-    },
-    cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
-    cardTitle: { color: colors.text, fontSize: 15, fontWeight: '700', flexShrink: 1 },
-    iconBadge: {
-      width: 28,
-      height: 28,
-      borderRadius: 9,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.cyanSoft,
-      borderWidth: 1,
-      borderColor: colors.cyanBorder,
-    },
-    tag: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      borderRadius: radius.full,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
-      borderWidth: 1,
-      gap: 6,
-    },
-    tagDot: { width: 6, height: 6, borderRadius: 3 },
-    tagText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.3 },
-    metric: {
-      flexBasis: '48%',
-      flexGrow: 1,
-      backgroundColor: colors.card,
-      borderColor: colors.line,
-      borderWidth: 1,
-      borderRadius: radius.md,
-      padding: 14,
-      minHeight: 108,
-    },
-    metricTop: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
-    metricIcon: {
-      width: 28,
-      height: 28,
-      borderRadius: 9,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    metricLabel: {
-      color: colors.muted,
-      fontSize: 10,
-      fontWeight: '700',
-      letterSpacing: 1,
-      flex: 1,
-    },
-    metricValue: { fontSize: 26, fontWeight: '800', letterSpacing: -0.5 },
-    metricUnit: { fontSize: 13, color: colors.muted, fontWeight: '600' },
-    sub: { color: colors.muted, fontSize: 12, marginTop: 2, lineHeight: 17 },
-    segment: {
-      flexDirection: 'row',
-      backgroundColor: colors.cardDark,
-      borderRadius: radius.md,
-      padding: 4,
-      gap: 4,
-      marginBottom: spacing.md,
-      borderWidth: 1,
-      borderColor: colors.lineSoft,
-    },
-    segmentBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      paddingVertical: 11,
-      borderRadius: radius.sm,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    segmentActive: {
-      backgroundColor: colors.buttonActive,
-      borderWidth: 1,
-      borderColor: colors.line,
-    },
-    segmentText: { color: colors.muted, fontWeight: '700', fontSize: 13 },
-    button: {
-      borderRadius: radius.md,
-      paddingVertical: 13,
-      alignItems: 'center',
-      marginBottom: 10,
-      borderWidth: 1,
-    },
-    buttonInner: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    buttonText: { fontWeight: '700', fontSize: 14 },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingVertical: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.lineSoft,
-      gap: 12,
-    },
-    rowIcon: {
-      width: 32,
-      height: 32,
-      borderRadius: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    rowLabel: { color: colors.text, fontSize: 14, fontWeight: '600' },
-    muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
-    field: { marginBottom: 12 },
-    fieldLabelRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 2 },
-    input: {
-      marginTop: 5,
-      borderWidth: 1,
-      borderColor: colors.line,
-      backgroundColor: colors.cardDark,
-      color: colors.text,
-      borderRadius: radius.sm,
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      fontSize: 15,
-    },
-    fieldError: { color: colors.red, fontSize: 12, marginTop: 4 },
-    empty: { alignItems: 'center', paddingVertical: 18, paddingHorizontal: 8 },
-    emptyIcon: {
-      width: 52,
-      height: 52,
-      borderRadius: 16,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: colors.cyanSoft,
-      borderWidth: 1,
-      borderColor: colors.cyanBorder,
-      marginBottom: 14,
-    },
-    emptyTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 6 },
-    alert: {
-      borderWidth: 1,
-      borderRadius: radius.lg,
-      padding: spacing.lg,
-      marginBottom: spacing.md,
-    },
-    alertHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    alertTitle: { fontSize: 16, fontWeight: '800' },
-    alertMsg: { marginTop: 6, fontSize: 13, lineHeight: 18 },
-  });
-}
+export const styles = StyleSheet.create({
+  hoverShadow: { shadowColor: '#0E1A2E', shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 12 }, elevation: 8 },
+  shine: { position: 'absolute', top: -60, bottom: -60, width: 70, backgroundColor: 'rgba(255,255,255,0.22)' },
+  card: {
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+    borderWidth: 1,
+    borderRadius: radius.card,
+    padding: 20,
+    marginBottom: 16,
+  },
+  cardSquare: { borderRadius: 16 },
+  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
+  cardTitleBar: { display: 'none' },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accentLine, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  pillOpen: { backgroundColor: colors.surfaceAlt, borderColor: colors.line },
+  pillText: { color: colors.accent, fontSize: 11.5, fontWeight: '700' },
+  pillArrow: { width: 0, height: 0, borderLeftWidth: 4, borderRightWidth: 4, borderTopWidth: 5, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: colors.accent },
+  hint: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 2 },
+  tag: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 5 },
+  tagDot: { width: 6, height: 6, borderRadius: 3 },
+  tagText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
+  metric: {
+    flexBasis: '46%',
+    flexGrow: 1,
+    backgroundColor: colors.surface,
+    borderColor: colors.line,
+    borderWidth: 1,
+    borderRadius: 18,
+    padding: 16,
+  },
+  metricLabel: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+  metricValue: { fontSize: 30, fontWeight: '700', letterSpacing: -0.8, marginTop: 8, marginBottom: 2, fontVariant: ['tabular-nums'] },
+  metricUnit: { fontSize: 14, color: colors.muted, fontWeight: '500', letterSpacing: 0 },
+  sub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  segment: { flexDirection: 'row', backgroundColor: colors.sunken, borderWidth: 1, borderColor: colors.line, borderRadius: radius.control, padding: 4, marginBottom: 12, gap: 4 },
+  segmentBtn: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10 },
+  segmentActive: { backgroundColor: colors.accent },
+  segmentText: { color: colors.muted, fontWeight: '700', fontSize: 13 },
+  button: { borderRadius: radius.control, paddingVertical: 14, alignItems: 'center', borderWidth: 1 },
+  buttonText: { fontWeight: '700', fontSize: 14, letterSpacing: 0.2 },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, gap: 10 },
+  rowLabel: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  muted: { color: colors.muted, fontSize: 13, lineHeight: 19 },
+});

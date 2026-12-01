@@ -1,23 +1,10 @@
 // Tab "An ninh": bảo vệ, PIR, còi, thẻ NFC
 import React from 'react';
 import { Alert, Text, View } from 'react-native';
-import {
-  faShieldHalved,
-  faShield,
-  faBell,
-  faPersonWalking,
-  faIdCard,
-  faLock,
-  faUnlock,
-  faTowerBroadcast,
-} from '@fortawesome/free-solid-svg-icons';
-import { AlertBanner, Button, Card, EmptyState, Row, Tag, useStyles } from '../components/ui';
-import Icon from '../components/Icon';
-import { useTheme } from '../theme';
+import { Button, Card, FadeIn, Hint, isAdmin, Row, Tag, styles } from '../components/ui';
+import { colors } from '../theme';
 
 export default function SecurityScreen({ device }) {
-  const { colors } = useTheme();
-  const styles = useStyles();
   const s = device.state;
   const disabled = !s || !device.deviceOnline || device.busy;
 
@@ -29,91 +16,44 @@ export default function SecurityScreen({ device }) {
     }
   };
 
-  if (!s) {
-    return <EmptyState icon={faShieldHalved} title="Chưa có dữ liệu" message="Hãy kết nối ESP32 ở tab Cài đặt." />;
-  }
+  if (!s) return <Card title="Chưa có dữ liệu"><Hint>Đang chờ thiết bị...</Hint></Card>;
 
   return (
     <View>
       {s.alarm ? (
-        <AlertBanner
-          icon={faBell}
-          title="BÁO ĐỘNG"
-          message="PIR phát hiện chuyển động khi đang bật bảo vệ."
-          tone="danger"
-        />
+        <FadeIn style={{ backgroundColor: colors.redSoft, borderColor: colors.redLine, borderWidth: 1, borderRadius: 16, padding: 16, marginBottom: 14 }}>
+          <Text style={{ color: colors.red, fontSize: 20, fontWeight: '900' }}>BÁO ĐỘNG</Text>
+          <Text style={{ color: colors.red, marginTop: 4 }}>
+            {s.invalidCardCount >= 2 ? 'Thẻ lạ quét nhiều lần.' : 'Phát hiện chuyển động.'} Quẹt thẻ hợp lệ hoặc bấm "Tắt còi".
+          </Text>
+        </FadeIn>
       ) : null}
 
-      <Card
-        title="Chế độ bảo vệ"
-        icon={faShieldHalved}
-        accent={s.alarm ? colors.red : s.armed ? colors.green : colors.muted}
-        right={<Tag text={s.alarm ? 'BÁO ĐỘNG' : s.armed ? 'ĐÃ BẬT' : 'CHƯA BẬT'} on={s.armed} danger={s.alarm} />}
-      >
-        <Text style={[styles.muted, { marginBottom: 14 }]}>
-          Quét thẻ RC522 hợp lệ hoặc dùng nút bên dưới. Sau khi bật, ESP32 chờ 10 giây rồi mới bắt đầu giám sát PIR.
-        </Text>
-        <Button
-          title={s.armed ? 'Bảo vệ đang bật' : 'Bật bảo vệ'}
-          icon={faLock}
-          variant="primary"
-          disabled={disabled || s.armed}
-          loading={device.busy}
-          onPress={() => send(true)}
-        />
-        <Button
-          title="Tắt còi / tắt bảo vệ"
-          icon={faUnlock}
-          variant="danger"
-          disabled={disabled || (!s.armed && !s.alarm)}
-          onPress={() => send(false)}
-        />
+      <Card title="Chế độ bảo vệ" right={<Tag text={s.alarm ? 'BÁO ĐỘNG' : s.armed ? 'ĐÃ BẬT' : 'CHƯA BẬT'} on={s.armed} danger={s.alarm} />}>
+        <Hint style={{ marginBottom: 12 }}>Có chuyển động khi đang bảo vệ sẽ báo động.</Hint>
+        <Button title={s.armed ? 'Bảo vệ đang bật' : 'Bật bảo vệ'} variant="primary" disabled={disabled || s.armed} loading={device.busy} onPress={() => send(true)} />
+        <Button title="Tắt còi / tắt bảo vệ" variant="danger" disabled={disabled || (!s.armed && !s.alarm)} onPress={() => send(false)} />
       </Card>
 
-      <Card title="Trạng thái cảm biến" icon={faTowerBroadcast} accent={colors.purple}>
-        <Row
-          label="Cảm biến PIR"
-          sub="OUT · GPIO 32"
-          icon={faPersonWalking}
-          iconColor={colors.purple}
-          right={<Tag text={s.motion ? 'PHÁT HIỆN' : 'BÌNH THƯỜNG'} on={s.motion} danger={s.motion && s.armed} />}
-        />
-        <Row
-          label="Còi báo động"
-          sub="GPIO 14 · tối đa 30 giây/lần"
-          icon={faBell}
-          iconColor={colors.red}
-          right={<Tag text={s.alarm ? 'ĐANG KÊU' : 'TẮT'} on={s.alarm} danger={s.alarm} />}
-        />
-        <Row
-          label="Đầu đọc RC522"
-          sub="SPI · SS GPIO 5"
-          icon={faIdCard}
-          iconColor={colors.cyan}
-          right={<Tag text="SẴN SÀNG" />}
-        />
+      {isAdmin(device) ? (
+      <Card title="Cảm biến an ninh" collapsible defaultOpen={false}>
+        <Row label="Cảm biến PIR" sub="OUT · GPIO 32" right={<Tag text={s.motion ? 'PHÁT HIỆN!' : 'BÌNH THƯỜNG'} on={s.motion} danger={s.motion && s.armed} />} />
+        <Row label="Còi báo động" sub="GPIO 14 · tối đa 30 giây/lần" right={<Tag text={s.alarm ? 'ĐANG KÊU' : 'TẮT'} on={s.alarm} danger={s.alarm} />} />
+        <Row label="Đầu đọc RC522" sub="SPI · SS GPIO 5" right={<Tag text="SẴN SÀNG" />} />
+        <Hint style={{ marginTop: 8 }}>Bật bảo vệ: chờ 10 giây mới giám sát PIR. Mở cửa sẽ tạm tắt bảo vệ, tự bật lại 15 giây sau khi cửa đóng. Còi kêu tối đa 30 giây.</Hint>
       </Card>
+      ) : (
+        <Card title="Cảm biến chuyển động" right={<Tag text={s.motion ? 'CÓ NGƯỜI' : 'YÊN TĨNH'} on={!s.motion} danger={s.motion && s.armed} />} />
+      )}
 
-      <Card title="Thẻ NFC gần nhất" icon={faIdCard} accent={colors.cyan}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: colors.cyanSoft,
-              borderWidth: 1,
-              borderColor: colors.cyanBorder,
-            }}
-          >
-            <Icon icon={faShield} size={18} color={colors.cyan} />
-          </View>
-          <Text style={{ color: colors.text, fontSize: 15, fontWeight: '700', flex: 1 }}>
-            {s.cardMessage || 'Chưa quét thẻ'}
-          </Text>
-        </View>
+      <Card title="Thẻ ra vào" right={s.invalidCardCount > 0 ? <Tag text={`THẺ LẠ ${Math.min(s.invalidCardCount, 2)}/2`} danger /> : <Tag text="BÌNH THƯỜNG" />}>
+        <Text style={{ color: s.invalidCardCount > 0 ? colors.red : colors.text, fontSize: 15, fontWeight: '700' }}>{s.cardMessage || 'Chưa quét thẻ'}</Text>
+        {s.invalidCardCount === 1 ? (
+          <Hint style={{ marginTop: 6, color: colors.orange }}>Quét thẻ lạ thêm 1 lần nữa sẽ báo động.</Hint>
+        ) : null}
+        {isAdmin(device) ? (
+          <Hint style={{ marginTop: 8 }}>Thẻ lạ: lần 1 bíp 2 tiếng + đèn vàng, lần 2 còi hú + đèn đỏ (trong 2 phút).</Hint>
+        ) : null}
       </Card>
     </View>
   );

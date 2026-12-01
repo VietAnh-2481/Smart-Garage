@@ -1,8 +1,21 @@
 import { registerRootComponent } from 'expo';
+import React, { useEffect, useState } from 'react';
+import { applyPalette } from './src/theme';
+import { setLang } from './src/i18n';
+import { loadPrefs } from './src/services/prefs';
 
-import App from './App';
+// Đọc bộ màu + ngôn ngữ đã lưu, áp dụng xong mới nạp App (require trễ)
+// -> mọi StyleSheet trong các màn hình được tạo với đúng màu đã chọn.
+function Boot() {
+  const [App, setApp] = useState(null);
+  useEffect(() => {
+    loadPrefs().then((p) => {
+      applyPalette(p.theme);
+      setLang(p.lang);
+      setApp(() => require('./App').default);
+    });
+  }, []);
+  return App ? <App /> : null;
+}
 
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
-registerRootComponent(App);
+registerRootComponent(Boot);

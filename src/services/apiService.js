@@ -1,5 +1,5 @@
 // =====================================================================
-// apiService.js — Gọi REST API của backend Node.js (chế độ "Qua Backend").
+// apiService.js — Gọi REST API của backend (Vercel serverless, chế độ Cloud).
 //   POST /api/v1/auth/login                 đăng nhập -> JWT
 //   GET  /api/v1/devices/esp32/state        trạng thái mới nhất
 //   GET  /api/v1/devices/esp32/telemetry    lịch sử cảm biến
@@ -10,7 +10,7 @@
 //   POST /api/v1/devices/esp32/security     bật / tắt bảo vệ
 // =====================================================================
 
-const TIMEOUT_MS = 6000;
+const TIMEOUT_MS = 12000; // Vercel lần gọi đầu (khởi động lạnh) có thể mất vài giây
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -19,7 +19,7 @@ export class ApiError extends Error {
   }
 }
 
-// "172.20.10.2:3000" -> "http://172.20.10.2:3000"
+// "172.20.10.2:3000" -> "http://172.20.10.2:3000"   (đổi máy chủ trong phần Nâng cao)
 export function normalizeServerUrl(v) {
   let url = (v || '').trim();
   if (!url) return '';
@@ -29,8 +29,8 @@ export function normalizeServerUrl(v) {
 
 export function validateServerUrl(v) {
   const url = normalizeServerUrl(v);
-  if (!url) return 'Nhập địa chỉ backend, ví dụ 172.20.10.2:3000';
-  if (!/^https?:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(url)) return 'Địa chỉ không hợp lệ (dạng IP:cổng, ví dụ 172.20.10.2:3000)';
+  if (!url) return 'Nhập địa chỉ máy chủ, ví dụ https://smart-garage-app.vercel.app';
+  if (!/^https?:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(url)) return 'Địa chỉ không hợp lệ, ví dụ https://smart-garage-app.vercel.app';
   return '';
 }
 
@@ -50,7 +50,7 @@ export async function request(baseUrl, path, { method = 'GET', body, token } = {
     });
   } catch (e) {
     throw new ApiError(
-      e.name === 'AbortError' ? 'Backend không phản hồi (quá 6 giây)' : 'Không kết nối được backend — kiểm tra IP, cổng 3000, cùng Wi-Fi',
+      e.name === 'AbortError' ? 'Máy chủ không phản hồi (quá 12 giây)' : 'Không kết nối được máy chủ — kiểm tra Internet',
       0
     );
   } finally {
@@ -68,3 +68,13 @@ export async function request(baseUrl, path, { method = 'GET', body, token } = {
 
 export const login = (baseUrl, username, password) =>
   request(baseUrl, '/auth/login', { method: 'POST', body: { username, password } });
+
+// Người mới tự đăng ký -> tài khoản chờ quản trị viên duyệt
+export const register = (baseUrl, { username, password, fullName, note, email, phone }) =>
+  request(baseUrl, '/auth/register', { method: 'POST', body: { username, password, fullName, note, email, phone } });
+
+// Quên mật khẩu: xin mã 6 số (gửi email, hoặc admin nhắn qua SĐT) rồi đặt mật khẩu mới
+export const forgotPassword = (baseUrl, contact) =>
+  request(baseUrl, '/auth/forgot', { method: 'POST', body: { contact } });
+export const resetPassword = (baseUrl, { contact, code, newPassword }) =>
+  request(baseUrl, '/auth/reset', { method: 'POST', body: { contact, code, newPassword } });

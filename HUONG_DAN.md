@@ -1,417 +1,210 @@
-# HƯỚNG DẪN CHI TIẾT — ESP32 Smart Garage: ESP32 → MQTT → Backend → Website & App
+# HƯỚNG DẪN — ESP32 Smart Garage (ESP32 · MQTT · Cloud · App React Native)
 
-> Dành cho người **chưa từng làm React Native và MQTT**. Làm **đúng thứ tự** Phần 1 → 6. Mỗi phần có bước *kiểm tra*, chỉ sang phần sau khi bước kiểm tra đạt.
+> Đồ án Lập trình di động 2. Hệ thống giám sát và điều khiển nhà xe: cắm điện ESP32 là chạy, điện thoại ở bất kỳ đâu đăng nhập tài khoản là dùng được.
+> **Link app (web):** https://smart-garage-app.vercel.app · **Mã nguồn:** https://github.com/VietAnh-2481/Smart-Garage
 
 ---
 
-## PHẦN 0. Kiến trúc hệ thống
+## 1. Kiến trúc
 
 ```
- LAB 1                    LAB 2 (máy tính)                                         FRONTEND
-┌─────────────┐  TCP   ┌──────────────┐ MQTT ┌───────────────────────────────┐  HTTP+WS  ┌─────────────────┐
-│ ESP32       │──1883─▶│  Mosquitto   │◀────▶│ Backend Node.js (cổng 3000)   │──────────▶│ Website (trình  │
-│ DHT11, relay│        │  MQTT Broker │      │ • subscribe garage/esp32/#    │           │ duyệt) :3000    │
-│ RC522, PIR, │◀───────│  passwd + ACL│      │ • lưu lịch sử SQLite          │──────────▶│ App React Native│
-│ còi, LED    │  lệnh  └──────┬───────┘      │ • REST /api/v1 + JWT          │           │ (Expo Go)       │
-└─────────────┘               │ WS 9001      │ • WebSocket /ws realtime      │           └────────┬────────┘
-                              └──────────────┼─── chế độ "MQTT trực tiếp" của app ◀────────────────┘
-                                             └───────────────────────────────┘
-        Tất cả ở CÙNG MỘT MẠNG Wi-Fi (khuyên dùng hotspot iPhone). Broker và backend chạy trên cùng laptop.
+ ┌──────────────┐  MQTT TLS 8883   ┌──────────────────────┐  WSS 8084 (realtime, tài khoản chỉ đọc)
+ │ ESP32        │─────────────────▶│ EMQX Cloud (broker)  │──────────────────────────────┐
+ │ cảm biến,    │◀─────────────────│ garage/esp32/...     │◀──── publish lệnh QoS 1 ───┐ │
+ │ relay, RFID, │  lệnh, danh sách │                      │                             │ ▼
+ │ servo cửa    │  thẻ (retain)    └──────────────────────┘                      ┌──────┴────────────┐
+ └──────┬───────┘                                                                │ App React Native  │
+        │ HTTPS 30 giây/lần + khi có sự kiện: POST /api/v1/ingest                │ (Expo: iPhone +   │
+        ▼                                                                        │  web trên Vercel) │
+ ┌──────────────────────────────────────────────┐   REST /api/v1 + JWT           └───────────────────┘
+ │ Vercel: Backend serverless (Node.js/Express) │◀──────────────────────────────────────┘
+ │ + Postgres (Neon): tài khoản, thẻ, lịch sử   │   đăng nhập · lệnh · lịch sử · quản lý thẻ/tài khoản
+ └──────────────────────────────────────────────┘
 ```
-d
-**Luồng dữ liệu:**
-- **ESP32 → người dùng:** ESP32 publish `state` → Mosquitto → Backend (lưu DB) → đẩy qua WebSocket → Website/App cập nhật ngay.
-- **Người dùng → ESP32:** Website/App gọi `POST /api/v1/devices/esp32/control` (kèm JWT) → Backend kiểm tra lệnh, ghi lịch sử → publish `cmd/control` QoS 1 → Mosquitto → ESP32 thực hiện → gửi `state` mới.
 
-**App có 2 chế độ** (chọn ở tab Cài đặt):
-| Chế độ | Đường đi | Khi nào dùng |
-|---|---|---|
-| 🖥 **Qua Backend** (mặc định) | App ⇄ Backend (REST + WebSocket) ⇄ MQTT ⇄ ESP32 | Bình thường: có đăng nhập, lịch sử, dùng chung dữ liệu với website |
-| 📡 **MQTT trực tiếp** | App ⇄ Mosquitto (WebSocket 9001) ⇄ ESP32 | Demo tiêu chí A2 "app subscribe/publish topic", hoặc khi backend tắt |
+| Luồng | Đường đi |
+|---|---|
+| Dữ liệu realtime | ESP32 → `garage/esp32/state` (2 giây/lần, retain) → EMQX → app (wss, tài khoản `viewer`) |
+| Lệnh điều khiển | App → `POST /api/v1/devices/esp32/control` (JWT) → Vercel kiểm tra quyền, ghi lịch sử → publish QoS 1 `cmd/control` → ESP32 |
+| Lịch sử | ESP32 → `POST /api/v1/ingest/state` và `/ingest/event` (header `X-Device-Key`) → Postgres |
+| Thẻ RFID | Admin duyệt thẻ trên app → Vercel publish danh sách lên `cmd/cards` (retain) → ESP32 lưu vào flash |
 
-**Thứ tự bật mỗi buổi demo:** ① hotspot iPhone, laptop vào hotspot, `ipconfig` lấy IP → ② `broker/chay_broker.bat` → ③ `cd backend` → `npm start` → ④ cấp nguồn ESP32 → ⑤ mở website `http://IP:3000` → ⑥ `npx expo start`, mở app.
+**Vì sao app nhận realtime thẳng từ broker mà lệnh lại qua Vercel?** Vercel chỉ chạy hàm ngắn theo từng request, không giữ được kết nối MQTT/WebSocket lâu dài. Realtime đi thẳng broker cho nhanh (tài khoản chỉ đọc, chỉ cấp sau khi đăng nhập). Lệnh đi qua Vercel để kiểm tra quyền và ghi lịch sử ai đã điều khiển.
 
-**Topic MQTT** (phải giống nhau ở cả 3 nơi):
+**Topic MQTT**
 
-| Topic | Ai gửi → ai nhận | Nội dung | QoS / Retain |
+| Topic | Hướng | Nội dung | QoS / Retain |
 |---|---|---|---|
-| `garage/esp32/state` | ESP32 → App | JSON trạng thái đầy đủ, mỗi 2 giây + ngay khi thay đổi | QoS 0, **retain** |
-| `garage/esp32/status` | ESP32 → App | `online` / `offline` (LWT – broker tự gửi khi ESP32 mất kết nối) | QoS 1, **retain** |
-| `garage/esp32/event` | ESP32 → App | Sự kiện: quét thẻ, báo động, lệnh đã thực hiện | QoS 0 |
-| `garage/esp32/cmd/control` | App → ESP32 | `{"fan":true}`, `{"mode":"AUTO"}`, `{"ringMode":"ON"}`, hẹn giờ | **QoS 1** |
-| `garage/esp32/cmd/security` | App → ESP32 | `{"armed":true}` / `{"armed":false}` | **QoS 1** |
+| `garage/esp32/state` | ESP32 → app | JSON trạng thái: nhiệt độ, độ ẩm, quạt, đèn, bảo vệ, cửa, thẻ… | 0, **retain** |
+| `garage/esp32/status` | ESP32 → app | `online` / `offline` (Last Will) | 1, **retain** |
+| `garage/esp32/event` | ESP32 → app | Sự kiện: quẹt thẻ, cảnh báo, báo động, lệnh | 0 |
+| `garage/esp32/cmd/control` | máy chủ/app → ESP32 | `{"fan":true}` `{"mode":"AUTO"}` `{"ringMode":"ON"}` `{"door":"OPEN"}` hẹn giờ | **1** |
+| `garage/esp32/cmd/security` | máy chủ/app → ESP32 | `{"armed":true}` | **1** |
+| `garage/esp32/cmd/cards` | máy chủ → ESP32 | Danh sách thẻ hợp lệ, mỗi dòng `UID\|Tên chủ thẻ` | 1, **retain** |
 
-**Vì sao app dùng cổng 9001 (WebSocket) còn ESP32 dùng 1883 (TCP)?** App trên điện thoại (React Native/Expo Go) không mở được kết nối TCP thô, chỉ mở được WebSocket. Mosquitto hỗ trợ cả hai cùng lúc, cùng chung topic.
+**Thư mục**
 
-**Thư mục project:**
 ```
 SmartGarageApp/
-├── esp32/esp32_SmartGarage_MQTT.ino   ← LAB 1: code ESP32 của bạn + MQTT
-├── backend/                           ← BACKEND Node.js + WEBSITE
-│   ├── src/server.js                  ← khởi động Express, REST, WebSocket, phục vụ website
-│   ├── src/mqttBridge.js              ← subscribe MQTT, lưu DB, publish lệnh
-│   ├── src/db.js                      ← SQLite: users, telemetry, events, commands
-│   ├── src/routes/                    ← API đăng nhập và thiết bị
-│   ├── public/index.html              ← WEBSITE dashboard
-│   └── tests/api.test.js              ← kiểm thử API tự động (npm test)
-├── broker/                            ← LAB 2: cấu hình Mosquitto
-│   ├── mosquitto.conf                 ← cổng 1883 + 9001, bắt đăng nhập, log, persistence
-│   ├── aclfile                        ← phân quyền topic cho esp32 / app / admin
-│   ├── tao_tai_khoan.bat / .sh        ← tạo file mật khẩu passwd
-│   ├── mo_tuong_lua.bat               ← mở cổng trên Windows Firewall
-│   └── chay_broker.bat                ← chạy broker
-├── App.js, src/                       ← LAB 3: app React Native (2 chế độ)
-├── mock-esp32/esp32-gia-lap.js        ← ESP32 giả lập (test app khi không cắm mạch)
-├── HUONG_DAN.md                       ← file này
-└── TEST_CASES.md                      ← test case tiếng Anh theo mẫu môn học
+├── App.js, src/                ← LAB 3: app React Native (Expo) — chạy điện thoại và web
+│   ├── screens/                ← Login, Tổng quan, Quạt, Đèn, An ninh, Thẻ, Lịch sử, Cài đặt
+│   ├── components/             ← Card, Button, DoorCard, MiniChart...
+│   ├── hooks/                  ← useBackendDevice (Cloud), useMqttDevice (MQTT trực tiếp)
+│   └── services/               ← apiService, mqttService (Paho), validators, lưu trữ an toàn
+├── api/index.js, vercel.json   ← điểm vào serverless trên Vercel
+├── backend/src/                ← REST API (Express): auth, devices, ingest, cards, db (Postgres)
+├── backend/tests/api.test.js   ← 17 test API tự động
+├── broker/                     ← LAB 2: Mosquitto (mosquitto.conf, aclfile, tạo tài khoản)
+├── esp32/                      ← LAB 1: firmware + secrets.example.h
+├── docs/so-do-mach.svg/.png    ← sơ đồ đấu nối
+└── TEST_CASES.md               ← test plan, 47 test case tiếng Anh, bug report, tổng kết
 ```
 
 ---
 
-## PHẦN 1. Chuẩn bị mạng Wi-Fi (làm đầu tiên — lỗi số 1 của sinh viên IoT)
+## 2. Tài khoản và phân quyền
 
-Wi-Fi trường (`UDA.STUDENT`) gần như chắc chắn **chặn các thiết bị nói chuyện với nhau** → ESP32 không tới được broker trên laptop. Dùng **hotspot iPhone**:
-
-1. iPhone: **Cài đặt → Cài đặt chung → Giới thiệu → Tên** → đổi thành tên **không dấu, không cách**, ví dụ `SmartGarage`.
-2. **Cài đặt → Điểm truy cập cá nhân** → bật **Cho phép người khác kết nối**, bật **Tối đa hóa tương thích** (bắt buộc: ESP32 chỉ bắt Wi-Fi 2.4 GHz). Đặt mật khẩu dễ gõ, ví dụ `12345678`.
-3. **Laptop** kết nối vào hotspot đó.
-4. Tìm **IP của laptop**: Windows mở CMD gõ `ipconfig` → dòng **IPv4 Address** của card Wi-Fi, thường dạng **`172.20.10.x`**. macOS: `ipconfig getifaddr en0`.
-   👉 **Ghi lại IP này — gọi là `IP_BROKER`.** Dùng cho cả ESP32 và app.
-
-> Mỗi lần laptop kết nối lại hotspot, IP có thể đổi. Đầu buổi demo hãy kiểm tra lại bằng `ipconfig`.
-
----
-
-## PHẦN 2. LAB 2 — Cài và chạy MQTT Broker (Mosquitto)
-
-### 2.1 Cài Mosquitto (Windows)
-1. Vào https://mosquitto.org/download/ → tải **mosquitto-2.x.x-install-windows-x64.exe** → cài, để đường dẫn mặc định `C:\Program Files\mosquitto`.
-2. Vào thư mục `broker` của project → **chuột phải `mo_tuong_lua.bat` → Run as administrator**.
-   File này mở cổng 1883, 9001 trên tường lửa **và dừng dịch vụ Mosquitto chạy ngầm** (dịch vụ mặc định chiếm cổng 1883 nhưng chỉ nghe localhost, sẽ xung đột).
-
-*(macOS: `brew install mosquitto`, các bước sau dùng file `.sh` và lệnh `mosquitto -c mosquitto.conf -v`.)*
-
-### 2.2 Tạo tài khoản
-Nhấp đúp **`tao_tai_khoan.bat`** → tạo file `passwd` (mật khẩu được băm, không lưu dạng chữ thường) với 4 tài khoản MQTT:
-
-| Tài khoản | Mật khẩu | Dùng cho | Quyền (aclfile) |
-|---|---|---|---|
-| `esp32` | `esp32pass` | ESP32 | ghi `state/status/event`, chỉ đọc `cmd/#` |
-| `app` | `app123` | App (chế độ MQTT trực tiếp) | đọc `garage/esp32/#`, chỉ ghi `cmd/#` |
-| `backend` | `backend123` | Backend Node.js | đọc `garage/esp32/#`, chỉ ghi `cmd/#` |
-| `admin` | `admin123` | Kiểm thử bằng MQTTX | đọc/ghi `garage/#` |
-
-> Muốn đổi mật khẩu: sửa trong file `.bat`, chạy lại, và sửa tương ứng trong code ESP32 (`MQTT_PASS`) và app (tab Cài đặt).
-
-### 2.3 Chạy broker
-Nhấp đúp **`chay_broker.bat`**. Cửa sổ hiện IP máy và các dòng:
-```
-mosquitto version 2.0.x starting
-Opening ipv4 listen socket on port 1883.
-Opening websockets listen socket on port 9001.
-```
-**Giữ cửa sổ này mở suốt buổi demo.** Mọi kết nối/ngắt kết nối hiện ở đây và được ghi vào `broker/mosquitto.log` → dùng làm **minh chứng** trong báo cáo.
-
-### 2.4 ✅ Kiểm tra broker bằng MQTTX (công cụ có giao diện)
-1. Tải **MQTTX**: https://mqttx.app → cài.
-2. **New Connection**: Host `mqtt://` `IP_BROKER`, Port `1883`, Username `admin`, Password `admin123` → **Connect**.
-3. **New Subscription** → topic `garage/#`.
-4. Publish thử topic `garage/esp32/cmd/control`, nội dung `{"fan":true}` → thấy tin nhắn hiện ở khung nhận là broker chạy đúng.
-5. Thử kết nối với mật khẩu sai → bị từ chối **"Not authorized"** → bảo mật hoạt động (chụp ảnh cho báo cáo).
-
----
-
-## PHẦN 3. LAB 1 — Nạp code ESP32 có MQTT
-
-File: **`esp32/esp32_SmartGarage_MQTT.ino`**. Đây là **code gốc của bạn** (giữ nguyên chân, OLED, RFID, PIR, còi, LED, website), chỉ **thêm** phần MQTT:
-
-- Gửi trạng thái lên `garage/esp32/state` (retain) mỗi 2 giây và ngay khi có thay đổi.
-- Nhận lệnh từ `cmd/control` và `cmd/security` — dùng **chung hàm xử lý** với website cũ (`xuLyLenhDieuKhien`, `xuLyLenhAnNinh`).
-- **LWT**: mất điện/mất mạng → broker tự báo `offline` cho app.
-- **Tự kết nối lại** Wi-Fi (10 giây/lần) và MQTT (3 giây/lần), không dùng `delay()` nên RFID/PIR/còi vẫn chạy.
-- Gửi sự kiện quét thẻ, báo động lên `garage/esp32/event`.
-
-### 3.1 Cài thư viện
-Arduino IDE → **Tools → Manage Libraries** → tìm **`PubSubClient`** (tác giả *Nick O'Leary*) → Install. Các thư viện cũ (U8g2, DHT, MFRC522, NeoPixel) giữ nguyên.
-
-### 3.2 Sửa 4 dòng đầu file
-```cpp
-const char* WIFI_SSID = "SmartGarage";      // tên hotspot iPhone
-const char* WIFI_PASSWORD = "12345678";     // mật khẩu hotspot
-const char* MQTT_HOST = "172.20.10.2";      // IP_BROKER = IP laptop (Phần 1, bước 4)
-const char* MQTT_PASS = "esp32pass";        // giữ nguyên nếu không đổi ở 2.2
-```
-
-### 3.3 Nạp và ✅ kiểm tra
-1. Nạp code (board ESP32 Dev Module như trước).
-2. Mở **Serial Monitor, baud 115200**. Phải thấy:
-   ```
-   Wi-Fi da ket noi; dang dong bo gio NTP
-   [MQTT] Dang ket noi 172.20.10.2:1883 ... thanh cong
-   [HE_THONG] ESP32 da ket noi broker
-   ```
-3. Cửa sổ broker hiện `New client connected ... as esp32-smartgarage-01 (... u'esp32')`.
-4. Trong MQTTX (đang subscribe `garage/#`) thấy `garage/esp32/state` cập nhật mỗi 2 giây.
-5. Trong MQTTX publish `garage/esp32/cmd/control` nội dung `{"fan":true}` → **relay đóng, LED đỏ sáng, OLED hiện "QUAT: BAT · MANUAL"**.
-
-**Nếu Serial báo `that bai, ma loi=...`:**
-| Mã | Nghĩa | Sửa |
-|---|---|---|
-| `-2` | Không tới được broker | Sai `MQTT_HOST`, broker chưa chạy, tường lửa (chạy lại `mo_tuong_lua.bat`), ESP32 khác mạng với laptop |
-| `-4` | Hết thời gian | Như trên |
-| `4` | Sai tài khoản/mật khẩu | Kiểm tra `MQTT_USER`/`MQTT_PASS` và đã chạy `tao_tai_khoan.bat` |
-| `5` | Không được phép | Kiểm tra `aclfile` |
-
----
-
-## PHẦN 3B. Chạy BACKEND và WEBSITE
-
-### 3B.1 Cài và chạy (cần Node.js — xem Phần 4.1 nếu chưa cài)
-1. Mở Terminal (VS Code) tại thư mục project, chạy:
-   ```
-   cd backend
-   npm install
-   npm start
-   ```
-2. Thấy các dòng sau là chạy đúng:
-   ```
-   [DB] Đã tạo tài khoản mặc định: admin / Admin@123
-   Backend đang chạy cổng 3000. Mở trên trình duyệt / nhập vào app:
-      http://172.20.10.2:3000
-   [MQTT] Đã kết nối broker mqtt://localhost:1883
-   [MQTT] Đã subscribe garage/esp32/#
-   ```
-   **Giữ Terminal này mở.** Mỗi request API được in ra dạng `[API] POST /api/v1/devices/esp32/control -> 202 (3 ms)` → dùng làm minh chứng.
-3. Windows hỏi tường lửa cho Node.js → tích **Private networks** → **Allow** (để điện thoại vào được cổng 3000).
-
-> Cần Node.js **22.13 trở lên** (bản LTS hiện tại đều được) vì backend dùng SQLite có sẵn trong Node, không phải cài database riêng.
-> Muốn đổi mật khẩu admin, chuỗi bí mật JWT, tài khoản MQTT: copy `backend/.env.example` thành `backend/.env` rồi sửa. Đổi `ADMIN_PASS` chỉ có tác dụng khi xoá thư mục `backend/data` (database tạo lại).
-
-### 3B.2 Mở website dashboard
-- Trên laptop: http://localhost:3000
-- Trên điện thoại/máy khác cùng mạng: `http://IP_BROKER:3000`
-
-Đăng nhập **admin / Admin@123**. Website có: 4 thẻ số liệu realtime, biểu đồ nhiệt độ/độ ẩm từ database, thống kê 24h, điều khiển quạt/LED/hẹn giờ/bảo vệ, sự kiện realtime, bảng nhật ký sự kiện (lọc theo loại) và lịch sử lệnh (ai gửi, lúc nào, thành công hay không).
-
-### 3B.3 Danh sách API (dùng cho báo cáo và Postman)
-Tất cả trả JSON. Các API có 🔒 cần header `Authorization: Bearer <token>`.
-
-| Method | Endpoint | Mô tả | Mã trả về |
-|---|---|---|---|
-| POST | `/api/v1/auth/login` | Body `{"username","password"}` → `token` | 200 / 400 / 401 |
-| GET 🔒 | `/api/v1/auth/me` | Thông tin người đang đăng nhập | 200 / 401 |
-| POST 🔒 | `/api/v1/auth/users` | (admin) tạo tài khoản `{"username","password","role"}` | 201 / 400 / 403 / 409 |
-| GET | `/api/v1/health` | Backend, broker, ESP32 có online không | 200 |
-| GET 🔒 | `/api/v1/devices/esp32/state` | Trạng thái mới nhất | 200 |
-| GET 🔒 | `/api/v1/devices/esp32/telemetry?limit=100` | Lịch sử cảm biến | 200 |
-| GET 🔒 | `/api/v1/devices/esp32/events?limit=50&type=RFID` | Nhật ký sự kiện | 200 |
-| GET 🔒 | `/api/v1/devices/esp32/commands?limit=50` | Lịch sử lệnh | 200 |
-| GET 🔒 | `/api/v1/devices/esp32/stats` | Thống kê 24 giờ | 200 |
-| POST 🔒 | `/api/v1/devices/esp32/control` | `{"fan":true}` `{"mode":"AUTO"}` `{"ringMode":"ON"}` `{"scheduleStart":"18:00","scheduleEnd":"23:00","scheduleEnabled":true}` | 202 / 400 / 409 (ESP32 offline) / 503 (mất broker) |
-| POST 🔒 | `/api/v1/devices/esp32/security` | `{"armed":true}` | 202 / 400 / 409 |
-| WS | `ws://IP:3000/ws?token=<JWT>` | Realtime: `snapshot`, `state`, `event`, `health` | đóng mã 4401 nếu token sai |
-
-Backend **từ chối lệnh không hợp lệ** (trường lạ, sai kiểu, giờ sai dạng) với mã 400, và từ chối gửi khi ESP32 offline (409).
-
-### 3B.4 Database
-File `backend/data/smartgarage.db` (SQLite), mở bằng **DB Browser for SQLite** (https://sqlitebrowser.org) để chụp ảnh cho báo cáo:
-
-| Bảng | Nội dung |
+| Vai trò | Được làm |
 |---|---|
-| `users` | Tài khoản đăng nhập, mật khẩu băm bcrypt, vai trò admin/user |
-| `telemetry` | Nhiệt độ, độ ẩm, quạt, chế độ, bảo vệ, báo động… lưu tối đa 10 giây/lần và ngay khi trạng thái quan trọng đổi |
-| `events` | Sự kiện từ ESP32 (RFID, báo động, lệnh đã thực hiện) và hệ thống (ESP32 online/offline) |
-| `commands` | Mỗi lệnh: thời gian, người gửi, topic, nội dung, `sent`/`failed` + lý do |
+| **admin** | Mọi chức năng điều khiển · duyệt/từ chối đăng ký · tạo tài khoản admin/client · khoá, xoá, đổi quyền · duyệt/thêm/khoá thẻ RFID · xem toàn bộ lịch sử ra vào |
+| **client** | Xem số liệu, điều khiển thiết bị, xem lịch sử · đăng ký thẻ của mình · xem lượt ra vào của mình |
 
-### 3B.5 ✅ Kiểm thử API tự động
-Mở thêm một Terminal (broker, backend, ESP32 đang chạy):
-```
-cd backend
-npm test
-```
-Kết quả mong đợi `# pass 8  # fail 0`. Chụp màn hình làm minh chứng (các test ứng với TC-API-001…008 trong TEST_CASES.md).
+- Người mới bấm **Đăng ký** → tài khoản *chờ duyệt* (chưa đăng nhập được) → admin bấm **Duyệt** ở Cài đặt.
+- Admin khoá tài khoản → mất quyền **ngay lập tức** (máy chủ kiểm tra trạng thái ở mỗi request), thẻ của người đó cũng hết hiệu lực trên ESP32.
+- Luôn phải còn ít nhất 1 admin; admin không tự hạ quyền/khoá chính mình.
+- Mật khẩu lưu băm bcrypt; token JWT 7 ngày, lưu mã hoá (SecureStore) trên điện thoại.
+- Tài khoản mặc định khi database trống: `admin` / mật khẩu đặt ở biến `ADMIN_PASS` — **đổi ngay** trong Cài đặt → Đổi mật khẩu.
 
 ---
 
-## PHẦN 4. LAB 3 — Chạy app React Native
+## 3. Chạy demo (khi mọi thứ đã cài đặt)
 
-### 4.1 Cài phần mềm (một lần)
-1. **Node.js LTS**: https://nodejs.org → cài → mở CMD gõ `node -v` thấy số phiên bản là được (không thấy → khởi động lại máy).
-2. **VS Code**: https://code.visualstudio.com.
-3. Trên iPhone: App Store → cài **Expo Go**.
+1. **Cắm ESP32** vào củ sạc 5V ≥ 2A. Khoảng 20 giây: OLED hiện tên Wi-Fi và IP, mạch tự kết nối EMQX.
+2. Mở **https://smart-garage-app.vercel.app** (hoặc Expo Go) → đăng nhập. Header hiện 3 chấm xanh **Máy chủ · Broker · ESP32**.
+3. Kịch bản gợi ý:
+   - Tổng quan: nhiệt độ/độ ẩm realtime, biểu đồ.
+   - Quạt: MANUAL → bật quạt → relay đóng, LED đỏ sáng.
+   - Quẹt **thẻ hợp lệ** → bíp 1 tiếng, OLED "XIN CHÀO <tên>", lịch sử ra vào ghi tên chủ thẻ.
+   - Quẹt **thẻ lạ** lần 1 → bíp 2 tiếng, LED vàng (cảnh báo); lần 2 → còi hú, LED đỏ (báo động); quẹt thẻ hợp lệ để tắt.
+   - Đăng ký tài khoản mới trên điện thoại khác → admin duyệt → đăng nhập được.
+   - An ninh: bật bảo vệ → vẫy tay trước PIR → báo động.
+   - Lịch sử: thống kê 24 giờ, biểu đồ từ database, lịch sử lệnh (ai gửi, lúc nào).
 
-### 4.2 Mở project
-1. Giải nén vào thư mục **không dấu, không dấu cách**, ví dụ `C:\code\SmartGarageApp`.
-2. VS Code → **File → Open Folder** → chọn thư mục đó → **Terminal → New Terminal**.
-3. Cài thư viện:
-   ```
-   npm install
-   ```
-4. Chạy:
-   ```
-   npx expo start
-   ```
-5. Mở **Camera iPhone** quét mã QR → **Mở trong Expo Go**. iPhone hỏi quyền **Mạng cục bộ** → **Cho phép**.
-   *(Lỡ từ chối: Cài đặt → Quyền riêng tư & Bảo mật → Mạng cục bộ → bật Expo Go.)*
+**Mang mạch tới nơi có Wi-Fi khác:** sau ~60 giây không vào được Wi-Fi cũ, ESP32 phát Wi-Fi **`SmartGarage-Setup`** (mật khẩu `12345678`). Điện thoại vào Wi-Fi đó → trang cài đặt tự mở (hoặc vào `192.168.4.1`) → chọn Wi-Fi, nhập mật khẩu. Giữ nút **BOOT 3 giây** để xoá Wi-Fi đã lưu. Mạng trường chặn thì dùng hotspot điện thoại (bật "Tối đa hoá tương thích" trên iPhone để phát 2.4 GHz).
 
-> Quét xong mà treo "Opening project..." → `Ctrl + C`, chạy lại `npx expo start --tunnel` (gõ `y` nếu hỏi cài ngrok).
+---
 
-### 4.3 Cấu hình trong app
-App tự mở tab **⚙️ Cài đặt**. Ở trên cùng chọn chế độ:
+## 4. Cài đặt từ đầu (làm 1 lần)
 
-**🖥 Qua Backend (khuyên dùng):**
-| Ô | Giá trị |
+### 4.1 Broker EMQX Cloud
+1. https://www.emqx.com/en/cloud → đăng ký → **EMQX Broker → New → Serverless**, vùng **Asia–Pacific**, Spend Limit **0** (chỉ dùng quota miễn phí).
+2. Trang Overview: chép **Address** (`xxxx.ala.asia-southeast1.emqxsl.com`), cổng **8883** (MQTT TLS) và **8084** (WebSocket TLS).
+3. **Access Control → Authentication**: tạo `esp32`, `backend`, `viewer` (thêm `app` nếu muốn demo chế độ MQTT trực tiếp).
+4. **Access Control → Authorization** (khuyến nghị): `viewer` chỉ Subscribe `garage/esp32/#`, Deny Publish `#`.
+
+### 4.2 Vercel + Neon
+1. https://vercel.com → Import repo **Smart-Garage** (Root Directory = thư mục gốc; `vercel.json` đã cấu hình build `npx expo export -p web`, output `dist`, API ở `api/`).
+2. Tab **Storage → Create Database → Neon** (Free, Singapore) → Connect vào project (tự thêm `DATABASE_URL`).
+3. **Settings → Environment Variables** (Production):
+
+| Biến | Giá trị |
 |---|---|
-| Địa chỉ backend | `IP_BROKER:3000` (ví dụ `172.20.10.2:3000`) |
-| Tên đăng nhập | `admin` |
-| Mật khẩu | `Admin@123` |
+| `JWT_SECRET` | chuỗi ngẫu nhiên dài |
+| `ADMIN_USER` / `ADMIN_PASS` | tài khoản admin đầu tiên |
+| `DEVICE_KEY` | chuỗi bí mật, giống `SECRET_DEVICE_KEY` trong firmware |
+| `MQTT_URL` | `mqtts://<address>:8883` |
+| `MQTT_USER` / `MQTT_PASS` | tài khoản `backend` |
+| `MQTT_WS_URL` | `wss://<address>:8084/mqtt` |
+| `MQTT_WEB_USER` / `MQTT_WEB_PASS` | tài khoản `viewer` (chỉ đọc) |
 
-Bấm **Đăng nhập**. ✅ Đầu màn hình hiện 3 chấm xanh **Backend · Broker · ESP32**. Bấm lệnh trên app thì website cũng cập nhật theo và ngược lại.
+4. Deploy lại → mở `https://<tên>.vercel.app/api/v1/health` phải thấy `{"ok":true,"db":true}`. Bảng dữ liệu và tài khoản admin được tạo tự động.
 
-**📡 MQTT trực tiếp:** IP `IP_BROKER`, cổng `9001`, tài khoản `app` / `app123`, topic `garage/esp32` → **Lưu và kết nối**. Dùng để trình bày tiêu chí A2 (app tự subscribe/publish topic).
+Cập nhật sau này: `git push` (nếu đã nối GitHub) hoặc `npx vercel deploy --prod`.
 
-App kiểm tra dữ liệu nhập: địa chỉ/IP sai định dạng, cổng ngoài 1–65535, topic chứa `#`/`+`, thiếu tài khoản… đều báo đỏ ngay dưới ô nhập.
+### 4.3 Nạp firmware ESP32
+1. Arduino IDE → Library Manager: **PubSubClient**, **WiFiManager** (tzapu), U8g2, DHT sensor library, MFRC522, Adafruit NeoPixel.
+2. Copy `esp32/secrets.example.h` thành `esp32/secrets.h`, điền Address EMQX, mật khẩu `esp32`, `DEVICE_KEY`. (File này không đưa lên GitHub.)
+3. Tools → Board **ESP32 Dev Module** · **Partition Scheme: Huge APP (3MB No OTA)** (bắt buộc, firmware có TLS + WiFiManager) · Port COMx → Upload.
+4. Serial Monitor 115200 phải thấy `[MQTT] Dang ket noi ...emqxsl.com:8883 ... thanh cong` và `Da cap nhat danh sach the: N the hop le`.
 
-### 4.4 Các tab
-| Tab | Chức năng | MQTT phía sau |
-|---|---|---|
-| 📊 Tổng quan | Nhiệt độ, độ ẩm, quạt, an ninh, trạng thái kết nối broker/ESP32, biểu đồ nhiệt độ, 6 thiết bị | subscribe `state`, `status` |
-| 🌀 Quạt | AUTO/MANUAL, bật/tắt quạt (chỉ khi MANUAL), ngưỡng nhiệt | publish `cmd/control` |
-| 💡 Đèn | Vòng LED AUTO/BẬT/TẮT, hẹn giờ HH:MM, bật/tắt lịch | publish `cmd/control` |
-| 🔐 An ninh | Bật bảo vệ, tắt còi, PIR, thẻ NFC gần nhất, khung đỏ khi báo động | publish `cmd/security` |
-| 🗂 Lịch sử | (chế độ Backend) Thống kê 24h, biểu đồ từ database, nhật ký sự kiện, lịch sử lệnh | `GET /telemetry`, `/events`, `/commands`, `/stats` |
-| ⚙️ Cài đặt | Chọn chế độ, đăng nhập backend hoặc cấu hình broker, trạng thái kết nối, nhật ký | subscribe `event` / WebSocket |
+Sơ đồ đấu nối: `docs/so-do-mach.png`.
 
----
-
-## PHẦN 5. Thử app khi KHÔNG cắm mạch (ESP32 giả lập)
-
-Dùng khi chưa mang mạch, khi muốn quay video demo, hoặc chạy test case lặp lại:
-1. Broker đang chạy (Phần 2.3), backend đang chạy (Phần 3B) nếu dùng chế độ Backend/website.
-2. Mở Terminal mới trong VS Code:
-   ```
-   node mock-esp32/esp32-gia-lap.js localhost
-   ```
-   Nó đăng nhập broker bằng tài khoản `esp32`, gửi đúng topic/JSON như mạch thật, nhiệt độ dao động 32–42°C.
-3. App kết nối như bình thường.
-
-> Không chạy giả lập và mạch thật cùng lúc (cùng gửi `state` sẽ lẫn dữ liệu).
-
----
-
-## PHẦN 6. Hiểu code app (để trả lời khi bảo vệ)
-
+### 4.4 App trên điện thoại (Expo Go)
 ```
-src/
-├── config.js                 ← cấu hình mặc định, tên topic, thông số kết nối lại
-├── services/                 ← TẦNG DỊCH VỤ (không chứa giao diện)
-│   ├── apiService.js         ← gọi REST API backend (đăng nhập, lệnh, lịch sử), giới hạn thời gian chờ
-│   ├── realtimeService.js    ← WebSocket nhận realtime từ backend, tự kết nối lại
-│   ├── backendStorage.js     ← lưu chế độ, địa chỉ backend; token JWT lưu mã hoá
-│   ├── mqttService.js        ← (chế độ MQTT) kết nối broker qua WebSocket (Paho), subscribe, publish QoS 1
-│   ├── validators.js         ← kiểm tra dữ liệu nhập + kiểm tra JSON nhận từ ESP32
-│   └── settingsStorage.js    ← lưu cấu hình; mật khẩu lưu mã hoá bằng SecureStore
-├── hooks/
-│   ├── useBackendDevice.js   ← chế độ Qua Backend: đăng nhập, realtime, lệnh REST, lịch sử
-│   └── useMqttDevice.js      ← chế độ MQTT trực tiếp
-│     (cả hai trả về cùng một "giao diện" → các màn hình dùng chung, không phân biệt chế độ)
-├── components/               ← component dùng chung: Card, Tag, Button, Toggle, MiniChart
-└── screens/                  ← 6 màn hình, mỗi file một tab
+npm install
+npx expo start --tunnel
 ```
+Quét QR bằng Expo Go → đăng nhập (địa chỉ máy chủ cloud đã gắn sẵn trong `src/config.js`).
+Bản web: `npx expo export -p web` → thư mục `dist` (Vercel tự build khi deploy).
 
-### 6.1 Luồng nhận dữ liệu (ESP32 → app)
-1. ESP32 `guiTrangThai()` → publish JSON lên `garage/esp32/state` (retain).
-2. Broker chuyển tới mọi client đã subscribe topic đó (app, MQTTX…).
-3. `mqttService.onMessageArrived` → `useDevice` → `parseDeviceState()` kiểm tra JSON (đúng kiểu, nhiệt độ trong dải −20…80°C…). JSON hỏng → ghi nhật ký lỗi, **giữ dữ liệu cũ**.
-4. `setState()` → React vẽ lại các màn hình.
-5. Nhờ **retain**, app vừa mở là nhận ngay trạng thái mới nhất, không phải chờ 2 giây.
+---
 
-### 6.2 Luồng gửi lệnh (app → ESP32)
-1. Bấm công tắc quạt → `device.control({fan:true})`.
-2. `mqttService.publish('garage/esp32/cmd/control', {fan:true}, QoS 1)` → chờ broker gửi **PUBACK** (xác nhận). Quá 5 giây không có → báo lỗi.
-3. ESP32 `mqttCallback()` → `xuLyLenhDieuKhien()` → relay đóng → publish ngay `state` mới.
-4. App nhận `state` mới → công tắc chuyển ON theo **trạng thái thật** của thiết bị.
+## 5. Bài lab 2 — Mosquitto trên laptop (trình bày cài đặt, cấu hình, ACL)
 
-### 6.3 Xử lý lỗi và ổn định (tiêu chí A5)
-| Tình huống | App xử lý |
+Mosquitto vẫn giữ để trình bày tiêu chí B (broker tự cài, phân quyền theo topic):
+1. Cài Mosquitto → chạy `broker/mo_tuong_lua.bat` (Run as administrator).
+2. `broker/tao_tai_khoan.bat` → tạo file `passwd` (băm) cho `esp32`, `app`, `backend`, `admin`.
+3. `broker/chay_broker.bat` → nghe cổng **1883** (MQTT) và **9001** (WebSocket), log ở `broker/mosquitto.log`.
+4. `mosquitto.conf`: `allow_anonymous false`, `password_file`, `acl_file`, persistence, log.
+5. `aclfile`: `esp32` chỉ ghi `state/status/event`, đọc `cmd/#`; `app`/`backend` đọc `garage/esp32/#`, chỉ ghi `cmd/#`; `admin` toàn quyền `garage/#`.
+6. Cho ESP32 dùng Mosquitto: trong firmware đặt `#define MQTT_DUNG_TLS 0`, sửa `MQTT_HOST` = IP laptop, nạp lại. App: giữ logo 3 giây ở màn hình đăng nhập → "MQTT trực tiếp" → IP laptop, cổng 9001, TLS tắt, `app/app123`.
+
+Kiểm thử bằng MQTTX: đăng nhập sai bị từ chối; `app` publish vào `garage/esp32/state` bị ACL chặn (TC-BRK-002, TC-BRK-003).
+
+---
+
+## 6. Kiểm thử
+- `TEST_CASES.md`: test plan, 47 test case (App, E2E, Broker, Firmware, API), 3 bug report, bảng tổng kết.
+- Test API tự động:
+  ```
+  cd backend
+  $env:BASE_URL="https://smart-garage-app.vercel.app"; $env:DEVICE_KEY="<device key>"; npm test
+  ```
+  Kết quả mong đợi `ℹ pass 17 · ℹ fail 0`. Test tự tạo và tự xoá tài khoản/thẻ thử.
+
+---
+
+## 7. Lỗi thường gặp
+
+| Hiện tượng | Cách xử lý |
 |---|---|
-| Sai mật khẩu / sai IP / broker tắt | Báo lỗi dễ hiểu, **tự kết nối lại** sau 2s → 4s → 8s → tối đa 15s |
-| Mất kết nối giữa chừng | Thanh đỏ cảnh báo, giữ dữ liệu cuối, tự kết nối lại, **subscribe lại** toàn bộ topic |
-| ESP32 mất điện | Broker gửi LWT `offline` → app báo "ESP32 offline", khoá nút điều khiển |
-| ESP32 treo không gửi dữ liệu | Quá 8 giây không có `state` → coi như offline |
-| App quay lại từ nền | Kết nối lại ngay (AppState) |
-| Dữ liệu nhập sai (IP, cổng, topic, giờ) | Báo đỏ dưới ô nhập, không cho lưu |
-| JSON từ ESP32 hỏng | Bỏ qua, ghi nhật ký, giữ dữ liệu cũ |
-| Gửi lệnh khi offline | Từ chối và báo lý do |
-
-### 6.4 Kiến thức React Native tối thiểu
-| Khái niệm | Hiểu đơn giản | Ở đâu |
-|---|---|---|
-| Component | Hàm trả về giao diện | `screens/`, `components/` |
-| `useState` | Biến đổi giá trị → màn hình tự vẽ lại | `useDevice.js` |
-| `useEffect` | Chạy code khi mở màn hình / khi giá trị đổi (kết nối broker) | `useDevice.js` |
-| Custom hook | Gom logic vào hàm `useXxx` để dùng lại | `useDevice.js` |
-| props | Tham số truyền vào component: `<OverviewScreen device={device} />` | `App.js` |
-| Service class | Lớp xử lý mạng tách khỏi giao diện | `mqttService.js` |
+| `/api/v1/health` báo `db:false` | Chưa gắn Neon hoặc chưa deploy lại sau khi gắn |
+| App: chấm Broker đỏ | Sai `MQTT_WS_URL` (phải `wss://...:8084/mqtt`) hoặc `MQTT_WEB_USER/PASS` |
+| Gửi lệnh báo "ESP32 đang offline" | ESP32 không gửi được lên `/ingest` 90 giây: xem Serial (`[BACKEND] ... HTTP 401` = sai `DEVICE_KEY`) |
+| Gửi lệnh báo 502 | Sai `MQTT_URL/USER/PASS` trên Vercel |
+| Serial `[MQTT] ... ma loi=5` | Sai tài khoản/mật khẩu MQTT trong `secrets.h` |
+| Biên dịch báo "Sketch too big" | Chưa chọn Partition Scheme **Huge APP** |
+| Upload báo "COM3 busy / Access denied" | Đóng Serial Monitor của Arduino IDE |
+| ESP32 không vào Wi-Fi | Wi-Fi phải 2.4 GHz; cài lại qua `SmartGarage-Setup` |
+| Quẹt thẻ đã duyệt vẫn báo thẻ lạ | Tab Thẻ → "Gửi lại danh sách thẻ xuống ESP32"; xem Serial có `Da cap nhat danh sach the` |
+| Servo làm ESP32 khởi động lại | Thêm tụ 100–470µF giữa 5V–GND, dùng củ sạc ≥ 2A |
 
 ---
 
-## PHẦN 7. Lỗi thường gặp
+## 8. Đối chiếu phiếu chấm
 
-| Hiện tượng | Cách sửa |
+| Tiêu chí | Đáp ứng bằng |
 |---|---|
-| App/website: "Không kết nối được backend" | Backend chưa chạy (`npm start`), sai IP, tường lửa chặn cổng 3000 (cho phép Node.js), khác mạng |
-| Backend: `[MQTT] Lỗi: Connection refused: Not authorized` | Chưa tạo tài khoản `backend` → chạy lại `tao_tai_khoan.bat`, khởi động lại broker |
-| Backend: `No such built-in module: node:sqlite` | Node.js quá cũ → cài bản LTS mới |
-| Website báo "Phiên đăng nhập hết hạn" | Đăng nhập lại (token 7 ngày, hoặc đã đổi `JWT_SECRET`) |
-| App: "Không mở được WebSocket tới broker" | Sai IP, broker chưa chạy, chưa mở cổng 9001 (`mo_tuong_lua.bat`), điện thoại khác mạng với laptop |
-| App: "Sai tài khoản/mật khẩu MQTT" | Dùng `app` / `app123`; đã chạy `tao_tai_khoan.bat`? |
-| Broker đã kết nối nhưng ESP32 OFFLINE | Xem Serial Monitor của ESP32 (Phần 3.3) |
-| Broker báo `Address already in use` | Dịch vụ Mosquitto chạy ngầm chiếm cổng → chạy `mo_tuong_lua.bat` bằng quyền admin |
-| `Error: Unable to open pwfile "passwd"` | Chưa chạy `tao_tai_khoan.bat`, hoặc chạy broker không đứng trong thư mục `broker` (dùng `chay_broker.bat`) |
-| Expo Go: *Project is incompatible* | `npx expo install expo@latest` rồi `npx expo install --fix` |
-| iPhone vào được broker bằng MQTTX trên máy tính nhưng app không | Bật quyền **Mạng cục bộ** cho Expo Go |
-| ESP32 không vào Wi-Fi | Bật **Tối đa hóa tương thích** trên hotspot, tên Wi-Fi không dấu |
-| IP laptop đổi | Sửa `MQTT_HOST` trong ESP32 (nạp lại) và IP trong app |
+| A1 Giao diện | Màn hình đăng nhập/đăng ký, 7 tab, trạng thái kết nối luôn hiện, web căn giữa trên máy tính |
+| A2 Kết nối broker | App subscribe `state/status/event` qua wss (Paho); chế độ MQTT trực tiếp publish QoS 1 `cmd/*` |
+| A3 Realtime + điều khiển | ~2 giây/lần; quạt, LED, hẹn giờ, bảo vệ, còi, cửa gara, thẻ RFID |
+| A4 Mã nguồn | Tách `services/` `hooks/` `components/` `screens/`, chú thích tiếng Việt |
+| A5 Xử lý lỗi | Tự kết nối lại 2→15 giây, giữ dữ liệu cuối, kiểm tra dữ liệu nhập, chặn lệnh khi offline, LWT |
+| B1 Cài đặt broker | Mosquitto (`mosquitto.conf`) + EMQX Cloud |
+| B2 Pub/Sub, QoS, retain | QoS 1 cho lệnh, retain cho state/status/cards, LWT, nhiều client đồng thời |
+| B3 Bảo mật | Không cho ẩn danh, mật khẩu băm, ACL theo topic (Mosquitto), TLS 8883/8084 (EMQX), JWT + phân quyền admin/client |
+| B4 Kiểm thử | `TEST_CASES.md`, 17 test API tự động, `mosquitto.log`, log Vercel |
+| C1 Phần cứng | `docs/so-do-mach.png` |
+| C2 Cảm biến/điều khiển | DHT11, PIR, ánh sáng, RC522, relay, LED, còi, vòng LED, servo, OLED |
+| C3 Wi-Fi + broker | WiFiManager, MQTT TLS, tự kết nối lại, gửi lịch sử HTTPS |
+| C4 Mã nguồn, xử lý lỗi | Không dùng `delay()` trong loop, lưu thẻ vào flash, tự mở trang cài Wi-Fi khi mất mạng |
 
 ---
 
-## PHẦN 8. Đối chiếu phiếu chấm
-
-| Tiêu chí | Điểm | Đáp ứng bằng |
-|---|---|---|
-| A1 Giao diện, điều hướng | 1,0 | 6 tab dưới cùng, cùng bảng màu với website, trạng thái kết nối luôn hiện ở đầu |
-| A2 Kết nối Broker, subscribe/publish đúng topic | 1,0 | Chế độ MQTT trực tiếp: `mqttService.js` subscribe `state/status/event`, publish `cmd/*` QoS 1. Chế độ Backend: backend subscribe/publish thay app (`mqttBridge.js`) |
-| A3 Hiển thị thời gian thực, điều khiển ESP32 | 1,5 | Trạng thái cập nhật ≤ 2 giây; quạt, chế độ, LED, hẹn giờ, bảo vệ, còi |
-| A4 Chất lượng mã nguồn | 1,0 | Tách `services/`, `hooks/`, `components/`, `screens/`, `config.js`; 2 hook cùng giao diện; chú thích tiếng Việt từng file |
-| A5 Xử lý lỗi, ổn định | 0,5 | Bảng 6.3 |
-| B (bổ sung) Backend | — | Node.js/Express: MQTT bridge, SQLite, JWT, REST + WebSocket, website, 8 test API tự động |
-| B1 Cài đặt, cấu hình broker | 0,5 | `mosquitto.conf`: 2 listener, persistence, log |
-| B2 Pub/Sub, QoS, retain, nhiều client | 0,5 | QoS 1 cho lệnh, retain cho state/status, LWT; ESP32 + app + MQTTX kết nối cùng lúc |
-| B3 Bảo mật, phân quyền | 0,4 | `allow_anonymous false`, `passwd` băm, `aclfile` 3 vai trò |
-| B4 Kiểm thử, minh chứng | 0,2 | `TEST_CASES.md` mục C, E; `npm test`; `mosquitto.log`, log `[API]` của backend, ảnh MQTTX |
-| C3 WiFi + Broker | 0,5 | PubSubClient, LWT, tự kết nối lại |
-| C4 Xử lý mất kết nối | 0,2 | `duyTriKetNoi()` không dùng `delay()` |
-
-**Phần chưa có trong gói này, cần tự làm:** báo cáo Word và slide cho cả 3 phần (A6, A7, B5, B6, C5, C6), sơ đồ mạch (C1), video demo.
-
-### Minh chứng nên chụp khi chạy thử (dùng cho báo cáo)
-1. Cửa sổ broker lúc ESP32, backend và app cùng kết nối (thấy `u'esp32'`, `u'backend'`, `u'app'`).
-1b. Website và app mở cạnh nhau: bấm lệnh ở một bên, bên kia cập nhật; bảng lịch sử lệnh; `npm test` 8/8 đạt; database trong DB Browser.
-2. MQTTX: kết nối sai mật khẩu bị từ chối; subscribe `garage/#` thấy `state` chạy.
-3. MQTTX đăng nhập `app` publish vào `garage/esp32/state` → ESP32/app **không** nhận (ACL chặn).
-4. App: 5 tab; thanh đỏ khi tắt broker; tự xanh lại khi bật broker.
-5. Serial Monitor: `[MQTT] ... thanh cong`, `[MQTT] Nhan garage/esp32/cmd/control: {"fan":true}`.
-6. Ảnh mạch: relay/LED thay đổi khi bấm trong app.
-
----
-
-## PHẦN 9. (Tùy chọn) Xuất file .apk Android
-1. `npx expo install expo-build-properties`, thêm vào `app.json` trong `"expo"`:
-   ```json
-   "plugins": [["expo-build-properties", { "android": { "usesCleartextTraffic": true } }]]
-   ```
-2. Tạo `eas.json`: `{ "build": { "preview": { "android": { "buildType": "apk" } } } }`
-3. `npx eas-cli@latest login` → `npx eas-cli@latest build -p android --profile preview` → tải `.apk`.
-
-iPhone: demo bằng Expo Go (cài app riêng cần tài khoản Apple Developer trả phí).
+## 9. Câu hỏi thường gặp khi bảo vệ
+- **Retain là gì?** Broker giữ bản tin cuối của topic; client mới subscribe nhận ngay (app mở là có số liệu, ESP32 khởi động là có danh sách thẻ).
+- **Last Will (LWT)?** ESP32 đăng ký sẵn bản tin `offline` khi kết nối; mất điện/mạng thì broker tự gửi thay.
+- **QoS 0 vs 1?** 0: gửi một lần, có thể mất (state 2 giây/lần, mất 1 bản không sao). 1: chờ broker xác nhận PUBACK, đảm bảo tới ít nhất 1 lần (lệnh điều khiển).
+- **`setInsecure()` có an toàn?** Kết nối vẫn được mã hoá TLS nhưng ESP32 không kiểm tra chứng chỉ máy chủ. Bản thương mại sẽ nạp chứng chỉ CA (EMQX cho tải ở trang Overview).
+- **Vì sao 2 broker?** Mosquitto để trình bày việc tự cài đặt/cấu hình/ACL (Bài lab 2); EMQX Cloud để thiết bị dùng được qua Internet mà không cần bật laptop.
+- **Hướng phát triển:** thông báo đẩy về điện thoại, camera ESP32-CAM, nhận diện biển số, cập nhật firmware từ xa (OTA), pin dự phòng.

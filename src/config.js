@@ -3,10 +3,25 @@
 // Topic PHẢI trùng với firmware ESP32 (TOPIC_BASE) và file broker/aclfile.
 // =====================================================================
 
+// ---------------------------------------------------------------------
+// MÁY CHỦ CLOUD (Vercel): app và API cùng một địa chỉ.
+// Người dùng chỉ cần đăng nhập tài khoản/mật khẩu, không phải nhập địa chỉ.
+// ---------------------------------------------------------------------
+export const CLOUD_SERVER_URL = 'https://smart-garage-app.vercel.app';
+
+// Bản web đang chạy trên chính máy chủ (Vercel, hoặc tên miền riêng) -> gọi API cùng địa chỉ trang.
+// Bản điện thoại (Expo Go) hoặc web chạy thử trên máy (localhost) -> dùng CLOUD_SERVER_URL.
+export function defaultServerUrl() {
+  if (typeof window !== 'undefined' && window.location?.protocol === 'https:') return window.location.origin;
+  return CLOUD_SERVER_URL;
+}
+
+// Cấu hình cho chế độ "MQTT trực tiếp" (trình bày tiêu chí A2: app tự subscribe/publish)
 export const DEFAULT_SETTINGS = {
-  host: '',               // IP máy tính chạy Mosquitto, ví dụ 172.20.10.2
-  port: '9001',           // cổng WebSocket của Mosquitto (listener 9001)
-  username: 'app',        // tài khoản app trong broker/passwd
+  host: '',               // Mosquitto: IP máy tính (172.20.10.2) · EMQX: xxxx.emqxsl.com
+  port: '9001',           // Mosquitto ws: 9001 · EMQX wss: 8084
+  tls: false,             // EMQX Cloud bắt buộc bật TLS (wss)
+  username: 'app',        // tài khoản trong broker/passwd (Mosquitto) hoặc Access Management (EMQX)
   password: 'app123',
   topicBase: 'garage/esp32',
 };

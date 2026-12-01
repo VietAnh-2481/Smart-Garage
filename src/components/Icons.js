@@ -1,0 +1,114 @@
+// =====================================================================
+// Icons.js — Bộ biểu tượng vẽ bằng khối (không cần thư viện icon, chạy cả web lẫn điện thoại)
+//   HomeIcon (ngôi nhà) · ParkingIcon (chữ P trong ô) · BellIcon (chuông)
+//   PinIcon (ghim vị trí bản đồ) · UserIcon (người đại diện kiểu Facebook)
+// =====================================================================
+import React from 'react';
+import { Text, View } from 'react-native';
+
+export function HomeIcon({ size = 22, color = '#fff' }) {
+  const w = size, roof = size * 0.5;
+  return (
+    <View style={{ width: w, height: size, alignItems: 'center' }}>
+      {/* mái: tam giác vẽ bằng viền */}
+      <View style={{ width: 0, height: 0, borderLeftWidth: w / 2, borderRightWidth: w / 2, borderBottomWidth: roof * 0.9,
+        borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: color }} />
+      {/* thân nhà + cửa */}
+      <View style={{ width: w * 0.72, height: size * 0.5, backgroundColor: color, borderBottomLeftRadius: 2, borderBottomRightRadius: 2, alignItems: 'center', justifyContent: 'flex-end' }}>
+        <View style={{ width: w * 0.22, height: size * 0.3, backgroundColor: 'rgba(0,0,0,0.55)', borderTopLeftRadius: 2, borderTopRightRadius: 2 }} />
+      </View>
+    </View>
+  );
+}
+
+export function ParkingIcon({ size = 22, color = '#fff' }) {
+  return (
+    <View style={{ width: size, height: size, borderRadius: size * 0.26, borderWidth: 2.2, borderColor: color, alignItems: 'center', justifyContent: 'center' }}>
+      <Text style={{ color, fontSize: size * 0.62, fontWeight: '900', lineHeight: size * 0.74, marginTop: 1 }}>P</Text>
+    </View>
+  );
+}
+
+export function BellIcon({ size = 22, color = '#fff' }) {
+  const s = size / 22;
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 4 * s, height: 3 * s, borderRadius: 2 * s, backgroundColor: color }} />
+      <View style={{ width: 15 * s, height: 13 * s, borderTopLeftRadius: 8 * s, borderTopRightRadius: 8 * s, backgroundColor: color }} />
+      <View style={{ width: 20 * s, height: 2.6 * s, borderRadius: 2 * s, backgroundColor: color }} />
+      <View style={{ width: 6 * s, height: 3 * s, borderBottomLeftRadius: 3 * s, borderBottomRightRadius: 3 * s, backgroundColor: color, marginTop: 1 * s }} />
+    </View>
+  );
+}
+
+// Ghim bản đồ: hình giọt nước (ô vuông bo 3 góc xoay 45°) + lỗ tròn ở giữa
+export function PinIcon({ size = 22, color = '#fff', hole = 'rgba(0,0,0,0.55)' }) {
+  const d = size * 0.72;
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', paddingTop: size * 0.02 }}>
+      <View style={{ width: d, height: d, backgroundColor: color, borderTopLeftRadius: d / 2, borderTopRightRadius: d / 2, borderBottomLeftRadius: d / 2, borderBottomRightRadius: 0,
+        transform: [{ rotate: '45deg' }], alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: d * 0.38, height: d * 0.38, borderRadius: d, backgroundColor: hole }} />
+      </View>
+    </View>
+  );
+}
+
+// Người đại diện (giống ảnh mặc định Facebook): đầu tròn + vai bo tròn
+export function UserIcon({ size = 22, color = '#fff' }) {
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' }}>
+      <View style={{ width: size * 0.44, height: size * 0.44, borderRadius: size, backgroundColor: color, marginBottom: size * 0.06 }} />
+      <View style={{ width: size * 0.86, height: size * 0.4, borderTopLeftRadius: size * 0.43, borderTopRightRadius: size * 0.43, backgroundColor: color }} />
+    </View>
+  );
+}
+
+// Ảnh đại diện tròn mặc định kiểu Facebook (nền xám, hình người trắng)
+export function AvatarDefault({ size = 72, bg = '#C9CED6', color = '#FFFFFF' }) {
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: bg, alignItems: 'center', justifyContent: 'flex-end', overflow: 'hidden' }}>
+      <View style={{ width: size * 0.4, height: size * 0.4, borderRadius: size, backgroundColor: color, marginBottom: size * 0.05 }} />
+      <View style={{ width: size * 0.78, height: size * 0.36, borderTopLeftRadius: size * 0.4, borderTopRightRadius: size * 0.4, backgroundColor: color }} />
+    </View>
+  );
+}
+
+// Thẻ ra vào RFID: thẻ bo góc + chip vàng + sóng không dây
+export function CardIcon({ size = 22, color = '#fff', chip = '#D4B066' }) {
+  const w = size, h = size * 0.7;
+  return (
+    <View style={{ width: w, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: w, height: h, borderRadius: size * 0.14, borderWidth: 2, borderColor: color, paddingLeft: w * 0.12, justifyContent: 'center' }}>
+        <View style={{ width: w * 0.26, height: h * 0.36, borderRadius: 2, backgroundColor: chip }}>
+          <View style={{ position: 'absolute', left: '45%', top: 0, bottom: 0, width: 1, backgroundColor: 'rgba(0,0,0,0.35)' }} />
+          <View style={{ position: 'absolute', top: '45%', left: 0, right: 0, height: 1, backgroundColor: 'rgba(0,0,0,0.35)' }} />
+        </View>
+        {/* sóng không dây */}
+        {[0.16, 0.27].map((r, i) => (
+          <View key={i} style={{ position: 'absolute', right: w * (0.1 + i * 0.08) - w * r, top: h / 2 - w * r - 2, width: w * r * 2, height: w * r * 2, borderRadius: w,
+            borderWidth: 1.6, borderColor: color, borderLeftColor: 'transparent', borderTopColor: 'transparent', borderBottomColor: 'transparent', opacity: 0.9 - i * 0.25 }} />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+// Lịch: khung + 2 khoen + lưới ngày (1 ô tô màu)
+export function CalendarIcon({ size = 22, color = '#fff', mark = '#D4B066' }) {
+  const w = size * 0.9;
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'flex-end' }}>
+      <View style={{ position: 'absolute', top: 0, left: size * 0.28, width: 2.4, height: size * 0.24, borderRadius: 2, backgroundColor: color }} />
+      <View style={{ position: 'absolute', top: 0, right: size * 0.28, width: 2.4, height: size * 0.24, borderRadius: 2, backgroundColor: color }} />
+      <View style={{ width: w, height: size * 0.82, borderRadius: size * 0.16, borderWidth: 2, borderColor: color, overflow: 'hidden' }}>
+        <View style={{ height: size * 0.18, backgroundColor: color }} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', padding: size * 0.06, gap: size * 0.05 }}>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <View key={i} style={{ width: size * 0.16, height: size * 0.12, borderRadius: 1.5, backgroundColor: i === 4 ? mark : color, opacity: i === 4 ? 1 : 0.55 }} />
+          ))}
+        </View>
+      </View>
+    </View>
+  );
+}

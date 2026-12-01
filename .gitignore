@@ -44,3 +44,18 @@ yarn-error.*
 broker/passwd
 broker/data/
 broker/mosquitto.log
+
+# Log khi chay backend/broker an
+backend/server.log
+backend/server-error.log
+broker/stdout.log
+broker/stderr.log
+
+# Vercel CLI
+.vercel
+
+.vercel
+.env*
+
+# Thong tin bi mat cua ESP32 (mat khau MQTT, DEVICE_KEY)
+esp32/secrets.h
