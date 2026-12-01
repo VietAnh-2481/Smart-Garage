@@ -1,7 +1,8 @@
 // /api/v1/auth — đăng ký, đăng nhập, tài khoản cá nhân, quản trị người dùng (admin)
 //
 // Quy trình:
-//   Người mới  POST /register        -> tài khoản client, trạng thái "pending" (chưa đăng nhập được)
+//   Người mới  POST /register/start  -> kiểm tra thông tin, GỬI MÃ 6 SỐ VỀ EMAIL (hết hạn 10 phút)
+//              POST /register/verify -> nhập đúng mã mới tạo tài khoản client "pending" (chờ admin duyệt)
 //   Admin      PATCH /users/:name    {"status":"active"} -> duyệt -> client đăng nhập và điều khiển thiết bị
 //   Admin      POST /users           -> tạo thẳng tài khoản admin hoặc client (đã duyệt sẵn)
 const express = require('express');
@@ -9,7 +10,8 @@ const bcrypt = require('bcryptjs');
 const { query } = require('../db');
 const { signToken, requireAuth, requireAdmin } = require('../auth');
 const { syncCardsToDevice } = require('../cardSync');
-const { parseContact } = require('./recover');
+const crypto = require('crypto');
+const { parseContact, sendEmail, mask } = require('./recover');
 const { buildNotifications } = require('./notifications');
 
 // Email / SĐT dùng để lấy lại mật khẩu. Trả về { email, phone } đã chuẩn hoá hoặc { error }
@@ -45,24 +47,77 @@ function checkNewAccount({ username, password }) {
 }
 
 // POST /api/v1/auth/register  {"username","password","fullName","note"} — người mới tự đăng ký
-router.post('/register', async (req, res) => {
-  const b = req.body || {};
+//   Đăng ký bắt buộc qua lớp XÁC THỰC EMAIL: không còn tạo tài khoản thẳng (chống đăng ký ảo / email giả)
+router.post('/register', (req, res) => {
+  res.status(400).json({ ok: false, code: 'EMAIL_VERIFY_REQUIRED', error: 'Đăng ký cần xác thực email: gửi mã qua /register/start rồi nhập mã ở /register/verify' });
+});
+
+// Kiểm tra thông tin đăng ký -> { value } hoặc { status, error }
+async function readSignup(b) {
   const err = checkNewAccount(b);
-  if (err) return res.status(400).json({ ok: false, error: err });
+  if (err) return { status: 400, error: err };
   const fullName = cleanText(b.fullName, 60);
-  if (!fullName) return res.status(400).json({ ok: false, error: 'Nhập họ tên để quản trị viên biết bạn là ai' });
-  const username = b.username.trim();
+  if (!fullName) return { status: 400, error: 'Nhập họ tên để quản trị viên biết bạn là ai' };
   const ct = readContacts(b);
-  if (ct.error) return res.status(400).json({ ok: false, error: ct.error });
-  if (!ct.email && !ct.phone) return res.status(400).json({ ok: false, error: 'Nhập email hoặc số điện thoại để lấy lại mật khẩu khi quên' });
-  if (await findUser(username)) return res.status(409).json({ ok: false, error: 'Tên đăng nhập đã có người dùng' });
+  if (ct.error) return { status: 400, error: ct.error };
+  if (!ct.email) return { status: 400, error: 'Nhập email để nhận mã xác thực' };
+  const username = b.username.trim();
+  if (await findUser(username)) return { status: 409, error: 'Tên đăng nhập đã có người dùng' };
+  const [dup] = await query(`SELECT 1 FROM users WHERE lower(email) = $1 LIMIT 1`, [ct.email]);
+  if (dup) return { status: 409, error: 'Email này đã được dùng cho tài khoản khác' };
+  return { value: { username, fullName, email: ct.email, phone: ct.phone || null, note: cleanText(b.note, 200) || null } };
+}
+
+// POST /api/v1/auth/register/start  {"username","password","fullName","email","phone?","note?"}
+//   -> gửi mã 6 số về email, trả { verifyId, email (che bớt) }
+router.post('/register/start', async (req, res) => {
+  const b = req.body || {};
+  const r = await readSignup(b);
+  if (r.error) return res.status(r.status).json({ ok: false, error: r.error });
+  const v = r.value;
   const [{ n }] = await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`);
   if (n >= MAX_PENDING) return res.status(429).json({ ok: false, error: 'Đang có quá nhiều yêu cầu chờ duyệt, thử lại sau' });
+  // Mỗi email xin mã tối đa 1 lần / 60 giây, 5 lần / giờ
+  const [rate] = await query(
+    `SELECT COUNT(*)::int AS hour, COALESCE(MAX(created_at) > now() - interval '60 seconds', false) AS recent
+     FROM signup_verifications WHERE email = $1 AND created_at > now() - interval '1 hour'`, [v.email]);
+  if (rate.recent) return res.status(429).json({ ok: false, error: 'Vừa gửi mã rồi — đợi 60 giây rồi gửi lại' });
+  if (rate.hour >= 5) return res.status(429).json({ ok: false, error: 'Gửi mã quá nhiều lần, thử lại sau 1 giờ' });
+
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const id = crypto.randomUUID();
   await query(
-    `INSERT INTO users (username, password_hash, role, status, full_name, note, email, phone) VALUES ($1, $2, 'client', 'pending', $3, $4, $5, $6)`,
-    [username, bcrypt.hashSync(b.password, 10), fullName, cleanText(b.note, 200) || null, ct.email || null, ct.phone || null]
-  );
-  res.status(201).json({ ok: true, message: 'Đã gửi yêu cầu. Chờ quản trị viên duyệt rồi đăng nhập.' });
+    `INSERT INTO signup_verifications (id, email, code_hash, payload, expires_at) VALUES ($1, $2, $3, $4, now() + interval '10 minutes')`,
+    [id, v.email, bcrypt.hashSync(code, 8), JSON.stringify({ ...v, passwordHash: bcrypt.hashSync(b.password, 10) })]);
+  const sent = await sendEmail(v.email, code, v.fullName, 'signup');
+  if (!sent) {
+    await query('DELETE FROM signup_verifications WHERE id = $1', [id]);
+    return res.status(502).json({ ok: false, error: 'Không gửi được email xác thực — kiểm tra lại địa chỉ email hoặc thử lại sau' });
+  }
+  res.status(201).json({ ok: true, verifyId: id, email: mask({ kind: 'email', value: v.email }), ttlMinutes: 10 });
+});
+
+// POST /api/v1/auth/register/verify  {"verifyId","code"} -> đúng mã thì tạo tài khoản (chờ admin duyệt)
+router.post('/register/verify', async (req, res) => {
+  const { verifyId, code } = req.body || {};
+  if (typeof verifyId !== 'string' || !/^\d{6}$/.test(String(code || ''))) return res.status(400).json({ ok: false, error: 'Nhập mã 6 số trong email' });
+  const [row] = await query(`SELECT * FROM signup_verifications WHERE id = $1`, [verifyId]);
+  if (!row || row.used || new Date(row.expires_at) < new Date()) return res.status(400).json({ ok: false, code: 'EXPIRED', error: 'Mã đã hết hạn — bấm "Gửi lại mã"' });
+  if (row.attempts >= 5) return res.status(429).json({ ok: false, code: 'EXPIRED', error: 'Nhập sai quá 5 lần — bấm "Gửi lại mã"' });
+  if (!bcrypt.compareSync(String(code), row.code_hash)) {
+    await query('UPDATE signup_verifications SET attempts = attempts + 1 WHERE id = $1', [row.id]);
+    return res.status(400).json({ ok: false, error: `Mã không đúng (còn ${4 - row.attempts} lần thử)` });
+  }
+  const v = row.payload;
+  if (await findUser(v.username)) return res.status(409).json({ ok: false, error: 'Tên đăng nhập vừa có người khác dùng, hãy đăng ký lại với tên khác' });
+  const [dup] = await query(`SELECT 1 FROM users WHERE lower(email) = $1 LIMIT 1`, [v.email]);
+  if (dup) return res.status(409).json({ ok: false, error: 'Email này đã được dùng cho tài khoản khác' });
+  await query('UPDATE signup_verifications SET used = true WHERE id = $1', [row.id]);
+  await query(
+    `INSERT INTO users (username, password_hash, role, status, full_name, note, email, phone, email_verified)
+     VALUES ($1, $2, 'client', 'pending', $3, $4, $5, $6, true)`,
+    [v.username, v.passwordHash, v.fullName, v.note, v.email, v.phone]);
+  res.status(201).json({ ok: true, message: 'Đã xác thực email. Tài khoản đang chờ quản trị viên duyệt — duyệt xong bạn đăng nhập được.' });
 });
 
 // POST /api/v1/auth/login  {"username":"admin","password":"Admin@123"}
@@ -82,7 +137,7 @@ router.post('/login', async (req, res) => {
 
 // GET /api/v1/auth/me — thông tin người đang đăng nhập (+ số yêu cầu chờ duyệt nếu là admin)
 router.get('/me', requireAuth, async (req, res) => {
-  const [u] = await query('SELECT username, role, full_name, email, phone FROM users WHERE id = $1', [req.user.id]);
+  const [u] = await query('SELECT username, role, full_name, email, phone, avatar FROM users WHERE id = $1', [req.user.id]);
   let pendingCount = 0, pendingCards = 0, pendingResets = 0;
   if (u.role === 'admin') {
     pendingCount = (await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`))[0].n;
@@ -91,7 +146,23 @@ router.get('/me', requireAuth, async (req, res) => {
   }
   let unreadNotifs = 0;
   try { unreadNotifs = (await buildNotifications({ id: req.user.id, role: u.role })).unread; } catch { /* bảng mới chưa sẵn sàng */ }
-  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone }, pendingCount, pendingCards, pendingResets, unreadNotifs });
+  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, unreadNotifs });
+});
+
+// PUT /api/v1/auth/me/avatar  {"image":"data:image/jpeg;base64,..."} — đổi ảnh đại diện (app đã thu nhỏ ~192px)
+// DELETE /api/v1/auth/me/avatar — xoá ảnh, dùng hình mặc định
+router.put('/me/avatar', requireAuth, async (req, res) => {
+  const img = req.body && req.body.image;
+  if (typeof img !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) {
+    return res.status(400).json({ ok: false, error: 'Ảnh không hợp lệ (cần JPG / PNG / WEBP)' });
+  }
+  if (img.length > 200000) return res.status(413).json({ ok: false, error: 'Ảnh quá lớn (tối đa ~150 KB sau khi thu nhỏ)' });
+  await query('UPDATE users SET avatar = $1 WHERE id = $2', [img, req.user.id]);
+  res.json({ ok: true, avatar: img });
+});
+router.delete('/me/avatar', requireAuth, async (req, res) => {
+  await query('UPDATE users SET avatar = NULL WHERE id = $1', [req.user.id]);
+  res.json({ ok: true });
 });
 
 // PATCH /api/v1/auth/me  {"fullName"} — tự sửa họ tên (hiện trên OLED và lịch sử ra vào khi quẹt thẻ)

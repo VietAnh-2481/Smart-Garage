@@ -9,7 +9,10 @@ const { init } = require('./db');
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '10kb' }));
+// JSON tối đa 10 KB; riêng đổi ảnh đại diện cho phép 300 KB
+const jsonSmall = express.json({ limit: '10kb' });
+const jsonAvatar = express.json({ limit: '300kb' });
+app.use((req, res, next) => (req.path === '/api/v1/auth/me/avatar' ? jsonAvatar : jsonSmall)(req, res, next));
 
 // Ghi log mỗi request API (xem ở Vercel → Logs, hoặc Terminal khi chạy trên máy)
 app.use('/api', (req, res, next) => {
@@ -36,6 +39,8 @@ app.use('/api/v1/ingest', require('./routes/ingest'));
 app.use('/api/v1/cards', require('./routes/cards'));
 app.use('/api/v1/notifications', require('./routes/notifications')); // thông báo
 app.use('/api/v1/settings', require('./routes/settings'));           // địa chỉ bản đồ
+app.use('/api/v1/parking', require('./routes/parking'));             // lượt gửi xe, phí, thanh toán
+app.use('/api/v1/payments', require('./routes/payments'));           // webhook ngân hàng (SePay)
 app.use('/api', (req, res) => res.status(404).json({ ok: false, error: 'API không tồn tại' }));
 
 // JSON sai cú pháp / lỗi khác

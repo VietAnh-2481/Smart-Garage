@@ -2,11 +2,13 @@
 // Xác thực bằng header  X-Device-Key: <DEVICE_KEY>  (không dùng tài khoản người dùng).
 //   POST /api/v1/ingest/state  <JSON trạng thái>   — 30 giây/lần và ngay khi trạng thái quan trọng đổi
 //   POST /api/v1/ingest/event  {"type","msg"}        — quét thẻ, báo động... gửi ngay
+//   POST /api/v1/ingest/scan   {"uid"}               — quét thẻ: hỏi được mở cổng không (thu phí, chỉ định chỗ)
 const express = require('express');
 const crypto = require('crypto');
 const config = require('../config');
 const { query } = require('../db');
 const { parseState } = require('../validate');
+const parking = require('../parking');
 
 const router = express.Router();
 
@@ -33,6 +35,7 @@ router.post('/state', async (req, res) => {
   } catch (e) {
     return res.status(400).json({ ok: false, error: 'Trạng thái không hợp lệ: ' + e.message });
   }
+  const [old] = await query('SELECT state FROM device_state WHERE id = 1');
   await query(
     `INSERT INTO device_state (id, state, updated_at) VALUES (1, $1, now())
      ON CONFLICT (id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`,
@@ -43,7 +46,23 @@ router.post('/state', async (req, res) => {
     [num(s.temp), num(s.hum), bool(s.fan), String(s.mode), bool(s.armed), bool(s.alarm), bool(s.ringOn), bool(s.motion),
      typeof s.door === 'string' ? s.door.slice(0, 10) : null, bool(s.slot)]
   );
+  // Chỗ đỗ đổi trạng thái -> kiểm tra xe đỗ đúng chỗ được chỉ định (lỗi ở đây không làm hỏng việc lưu trạng thái)
+  try { await parking.checkSlots(old && old.state, s); } catch (e) { console.error('[PARKING] checkSlots', e); }
+  try { await parking.enforceWrongSlots(); } catch (e) { console.error('[PARKING] enforceWrongSlots', e); }
   res.json({ ok: true });
+});
+
+// POST /api/v1/ingest/scan  {"uid":"1D 34 E9 00"} — ESP32 hỏi khi quét thẻ hợp lệ lúc cổng đóng
+//   -> {"act":"open"|"deny","l1":"...","l2":"..."}  (ESP32 mở cổng hoặc giữ đóng, hiện 2 dòng lên OLED)
+router.post('/scan', async (req, res) => {
+  const uid = req.body && req.body.uid;
+  if (typeof uid !== 'string' || !/^[0-9A-F]{2}( [0-9A-F]{2}){3,9}$/.test(uid)) {
+    return res.status(400).json({ ok: false, error: 'Cần {"uid":"1D 34 E9 00"}' });
+  }
+  const r = await parking.handleScan(uid);
+  // OLED không có dấu tiếng Việt -> bỏ dấu, bỏ ký tự làm hỏng JSON đơn giản của ESP32
+  const plain = (v) => parking.ascii(v).replace(/["\|]/g, ' ').slice(0, 40);
+  res.json({ ok: true, act: r.act, l1: plain(r.l1), l2: plain(r.l2), slot: r.slot || null });
 });
 
 router.post('/event', async (req, res) => {

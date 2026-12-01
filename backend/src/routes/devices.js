@@ -5,6 +5,7 @@ const { query, TS } = require('../db');
 const { requireAuth } = require('../auth');
 const { publishOnce } = require('../mqttPublish');
 const { validateControl, validateSecurity } = require('../validate');
+const parking = require('../parking');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -116,7 +117,19 @@ async function sendCommand(req, res, topic, check) {
 }
 
 // POST /api/v1/devices/esp32/control  {"fan":true} | {"mode":"AUTO"} | {"ringMode":"ON"} | {"door":"OPEN"} | hẹn giờ
-router.post('/esp32/control', (req, res) => sendCommand(req, res, config.topics.cmdControl, validateControl));
+router.post('/esp32/control', async (req, res) => {
+  // Chống ra không trả tiền: người dùng còn xe trong bãi chưa thanh toán thì không được mở cổng từ app
+  if (req.user.role !== 'admin' && req.body && req.body.door === 'OPEN') {
+    const pricing = await parking.getPricing();
+    const [s] = await query(
+      `SELECT * FROM parking_sessions WHERE user_id = $1 AND status IN ('parked','debt') ORDER BY id DESC LIMIT 1`, [req.user.id]);
+    const due = !s ? 0 : s.status === 'debt' ? s.fee - s.paid_amount : parking.billOf(s, pricing, req.user.role).due;
+    if (due > 0) {
+      return res.status(402).json({ ok: false, error: `Bạn cần thanh toán ${parking.fmtVnd(due)} phí gửi xe (mã ${s.code}) trước khi mở cổng` });
+    }
+  }
+  return sendCommand(req, res, config.topics.cmdControl, validateControl);
+});
 
 // POST /api/v1/devices/esp32/security  {"armed":true}
 router.post('/esp32/security', (req, res) => sendCommand(req, res, config.topics.cmdSecurity, validateSecurity));
