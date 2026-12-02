@@ -45,6 +45,19 @@
         {
           "locationWhenInUsePermission": "SmartGarage dùng vị trí của bạn để chỉ đường tới nhà xe."
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "SmartGarage dùng camera để quét mã QR ở cổng.",
+          "recordAudioAndroidPermission": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SmartGarage cần truy cập ảnh để đổi ảnh đại diện và gửi ảnh minh chứng báo bận."
+        }
       ]
     ],
     "splash": {
