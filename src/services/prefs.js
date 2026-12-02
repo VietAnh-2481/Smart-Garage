@@ -4,6 +4,7 @@
 // =====================================================================
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DevSettings, Platform } from 'react-native';
+import * as Updates from 'expo-updates';
 
 const KEY = 'app_prefs_v1';
 export const DEFAULT_PREFS = { theme: 'light', lang: 'vi' };
@@ -26,8 +27,10 @@ export async function savePrefs(patch) {
   return next;
 }
 
-// Khởi động lại để áp dụng: web tải lại trang; điện thoại (Expo) nạp lại bundle
+// Khởi động lại để áp dụng: web tải lại trang; điện thoại: bản cài (APK) dùng expo-updates,
+// bản phát triển dùng DevSettings (DevSettings.reload không có tác dụng ở bản phát hành)
 export function restartApp() {
-  if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.reload();
-  else if (DevSettings?.reload) DevSettings.reload();
+  if (Platform.OS === 'web' && typeof window !== 'undefined') { window.location.reload(); return; }
+  if (!__DEV__ && Updates.isEnabled) { Updates.reloadAsync().catch(() => DevSettings?.reload?.()); return; }
+  if (DevSettings?.reload) DevSettings.reload();
 }

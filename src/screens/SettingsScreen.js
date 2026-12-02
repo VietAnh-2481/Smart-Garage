@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../config';
 import { colors } from '../theme';
 import AppearanceCard from '../components/AppearanceCard';
 import AppOptionsCard from '../components/AppOptionsCard';
+import UpdateCard from '../components/UpdateCard';
 
 const CONN_TEXT = {
   [ConnState.IDLE]: 'Chưa kết nối',
@@ -87,6 +88,7 @@ export default function SettingsScreen({ device, onModeChange, go }) {
     <View>
       <AppearanceCard />
       <AppOptionsCard go={go} />
+      <UpdateCard />
       {isAdmin(device) ? <Text style={{ color: colors.faint, fontSize: 12, fontWeight: '800', letterSpacing: 2.5, marginTop: 4, marginBottom: 8, marginLeft: 6 }}>QUẢN TRỊ HỆ THỐNG</Text> : null}
       {isAdmin(device) ? (
       <Card title="Chế độ kết nối" collapsible defaultOpen={device.mode === 'mqtt'}>

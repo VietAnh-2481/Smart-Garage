@@ -10,6 +10,7 @@ import { Card, FadeIn, FlipPill, HoverLift, isAdmin } from '../components/ui';
 import AdminContact from '../components/AdminContact';
 import Logo from '../components/Logo';
 import { colors } from '../theme';
+import { APP_VERSION } from '../components/UpdateCard';
 
 const PROMISES = [
   { n: '01', title: 'Vào nhà xe chỉ với một lần quẹt', text: 'Quẹt thẻ là cửa mở, màn hình ở cổng chào đúng tên bạn. Không cần chìa khoá, không cần chờ ai.', color: colors.fn.door[0] },
@@ -163,7 +164,7 @@ export default function AboutScreen({ device }) {
         </View>
       ) : null}
 
-      <Text style={a.foot}>SmartGarage N7-ST23A · Đồ án Lập trình di động 2 · Phiên bản 1.0</Text>
+      <Text style={a.foot}>SmartGarage N7-ST23A · Đồ án Lập trình di động 2 · Phiên bản {APP_VERSION}</Text>
     </View>
   );
 }
