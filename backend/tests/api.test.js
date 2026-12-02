@@ -19,7 +19,9 @@ const ADMIN_PASS = process.env.ADMIN_PASS || 'Admin@123';
 const DEVICE_KEY = process.env.DEVICE_KEY || '';
 const RUN = Date.now().toString(36).slice(-5);           // hậu tố để không trùng giữa các lần chạy
 const CLIENT = { username: 'tc_client_' + RUN, password: 'Test@123', fullName: 'Test Client', phone: '09' + String(Date.now()).slice(-8) };
-const TEST_UID = 'FE ' + RUN.toUpperCase().replace(/[^0-9A-F]/g, '0').padEnd(4, '0').slice(0, 2) + ' 00 01';
+// Mã thẻ thử ngẫu nhiên (tránh trùng thẻ thật của người dùng — dọn dẹp cuối test xoá theo mã này)
+const hex2 = () => require('crypto').randomBytes(1).toString('hex').toUpperCase();
+const TEST_UID = `FE ${hex2()} ${hex2()} ${hex2()}`;
 let adminToken, clientToken;
 
 async function call(path, { method = 'GET', body, token, raw, headers = {} } = {}) {
@@ -132,9 +134,16 @@ test('TC-API-011 client cannot use admin endpoints', async () => {
 });
 
 // ---------------- Thẻ RFID ----------------
-test('TC-API-012 client registers a card and only admin can approve it', async () => {
+test('TC-API-012 client registers a card and only admin can approve it', { skip: !DEVICE_KEY && 'đặt DEVICE_KEY để giả lập quẹt thẻ lạ' }, async () => {
+  // Thẻ chưa từng quẹt ở cổng -> không được xin duyệt
+  const fake = await call('/cards', { method: 'POST', token: clientToken, body: { uid: `FD ${hex2()} ${hex2()} ${hex2()}` } });
+  assert.strictEqual(fake.status, 400, 'chỉ thẻ lạ đã quẹt ở cổng mới xin duyệt được');
+  // Quẹt thẻ lạ ở cổng (ESP32 ghi sự kiện) rồi mới xin duyệt
+  await call('/ingest/event', { method: 'POST', headers: { 'X-Device-Key': DEVICE_KEY }, body: { type: 'CANH_BAO', msg: 'tc: thẻ lạ quẹt ở cổng', uid: TEST_UID } });
   const r = await call('/cards', { method: 'POST', token: clientToken, body: { uid: TEST_UID, label: 'Test card' } });
   assert.strictEqual(r.status, 201);
+  const again = await call('/cards', { method: 'POST', token: clientToken, body: { uid: TEST_UID, label: 'Test card' } });
+  assert.strictEqual(again.status, 409, 'đã gửi 1 lần thì không tạo yêu cầu lặp');
   const mine = await call('/cards', { token: clientToken });
   const card = mine.body.data.find((c) => c.uid === TEST_UID);
   assert.ok(card);
@@ -338,6 +347,64 @@ test('TC-API-032 admin overview statistics: daily entries/revenue and totals are
   assert.strictEqual(a.body.daily.length, 7, 'đủ 7 ngày, kể cả ngày không có lượt');
   assert.strictEqual(a.body.byHour.length, 24);
   assert.ok(['revenueToday', 'revenueMonth', 'revenueAll', 'parkedNow', 'entriesToday'].every((k) => typeof a.body.totals[k] === 'number'));
+});
+
+test('TC-API-033 late notice: user asks with a reason, admin approves and the hold is extended', async () => {
+  let a, start;
+  for (let i = 0; i < 6; i++) {
+    start = Date.now() + (3 + i) * 86400000 + Math.floor(Math.random() * 6) * 3600000;
+    a = await call('/reservations', { method: 'POST', token: clientToken, body: { slot: i % 2 ? 'P1' : 'P2', startAt: start, endAt: start + 2 * 3600000, plate: '59A-LATE' } });
+    if (a.status === 201) break;
+  }
+  assert.strictEqual(a.status, 201);
+  assert.strictEqual(a.body.status, 'active', 'giữ chỗ 2 giờ không cần cọc');
+  const short = await call(`/reservations/${a.body.id}/late`, { method: 'POST', token: clientToken, body: { reason: 'ket xe' } });
+  assert.strictEqual(short.status, 400, 'lý do quá ngắn phải bị từ chối');
+  const ok = await call(`/reservations/${a.body.id}/late`, { method: 'POST', token: clientToken, body: { reason: 'Kẹt xe trên cầu Rồng, tới trễ khoảng 40 phút' } });
+  assert.strictEqual(ok.status, 201);
+  const dup = await call(`/reservations/${a.body.id}/late`, { method: 'POST', token: clientToken, body: { reason: 'Gửi lại lần nữa cho chắc ăn' } });
+  assert.strictEqual(dup.status, 409);
+  const notAdmin = await call('/reservations/late-requests', { token: clientToken });
+  assert.strictEqual(notAdmin.status, 403);
+  const before = (await call('/reservations', { token: clientToken })).body.data.find((x) => x.id === a.body.id).holdUntil;
+  const dec = await call(`/reservations/late-requests/${ok.body.id}/decide`, { method: 'POST', token: adminToken, body: { approve: true, minutes: 30 } });
+  assert.strictEqual(dec.status, 200);
+  const after = (await call('/reservations', { token: clientToken })).body.data.find((x) => x.id === a.body.id);
+  assert.ok(new Date(after.holdUntil) > new Date(before), 'hạn giữ chỗ phải được kéo dài');
+  assert.strictEqual(after.late.status, 'approved');
+  await call('/reservations/' + a.body.id, { method: 'DELETE', token: clientToken });
+});
+
+test('TC-API-034 user control becomes a request: only admin can approve, user can cancel', async () => {
+  // Người dùng bấm "Bật đèn" -> không gửi xuống ESP32, thành yêu cầu chờ duyệt
+  const r = await call('/devices/esp32/control', { method: 'POST', token: clientToken, body: { ringMode: 'ON' } });
+  assert.strictEqual(r.status, 202);
+  assert.strictEqual(r.body.pending, true);
+  assert.strictEqual(r.body.request.label, 'Bật đèn');
+  const id = r.body.request.id;
+  // Bấm lại cùng lệnh -> không tạo yêu cầu trùng
+  const again = await call('/devices/esp32/control', { method: 'POST', token: clientToken, body: { ringMode: 'ON' } });
+  assert.strictEqual(again.body.request.id, id);
+  assert.strictEqual(again.body.duplicate, true);
+  // Người dùng không tự duyệt được
+  const self = await call(`/devices/esp32/requests/${id}/decide`, { method: 'POST', token: clientToken, body: { approve: true } });
+  assert.strictEqual(self.status, 403);
+  // Admin thấy yêu cầu trong danh sách chờ và từ chối
+  const list = await call('/devices/esp32/requests', { token: adminToken });
+  assert.ok(list.body.data.some((x) => x.id === id && x.status === 'pending'));
+  const no = await call(`/devices/esp32/requests/${id}/decide`, { method: 'POST', token: adminToken, body: { approve: false } });
+  assert.strictEqual(no.body.status, 'rejected');
+  const twice = await call(`/devices/esp32/requests/${id}/decide`, { method: 'POST', token: adminToken, body: { approve: true } });
+  assert.strictEqual(twice.status, 409, 'yêu cầu đã xử lý không duyệt lại được');
+  // Yêu cầu bảo vệ: người dùng tự huỷ khi còn chờ
+  const sec = await call('/devices/esp32/security', { method: 'POST', token: clientToken, body: { armed: true } });
+  assert.strictEqual(sec.body.pending, true);
+  const del = await call('/devices/esp32/requests/' + sec.body.request.id, { method: 'DELETE', token: clientToken });
+  assert.strictEqual(del.status, 200);
+  const mine = await call('/devices/esp32/requests', { token: clientToken });
+  const st = Object.fromEntries(mine.body.data.map((x) => [x.id, x.status]));
+  assert.strictEqual(st[id], 'rejected');
+  assert.strictEqual(st[sec.body.request.id], 'cancelled');
 });
 
 test('TC-API-014 locked account loses access immediately', async () => {
