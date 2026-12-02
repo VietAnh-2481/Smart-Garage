@@ -85,6 +85,16 @@ router.get('/esp32/events', async (req, res) => {
   res.json({ ok: true, count: rows.length, data: rows, scope: req.user.role === 'admin' ? 'all' : 'mine' });
 });
 
+// DELETE /api/v1/devices/esp32/test-events — admin: xoá sự kiện / lệnh do bộ kiểm thử tự động tạo (tài khoản tc_*)
+//   để nhật ký và tab Cảnh báo chỉ còn dữ liệu thật
+router.delete('/esp32/test-events', async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên' });
+  const ev = await query(
+    `DELETE FROM events WHERE msg LIKE 'tc:%' OR msg ILIKE '%Test Client%' OR msg ILIKE '%tc\\_client\\_%' OR msg ILIKE '%Test card%' RETURNING id`);
+  const cm = await query(`DELETE FROM commands WHERE username LIKE 'tc\\_%' RETURNING id`);
+  res.json({ ok: true, events: ev.length, commands: cm.length });
+});
+
 // GET /api/v1/devices/esp32/commands?limit=50 — lịch sử lệnh
 //   Admin: lệnh của mọi người. Người dùng: chỉ lệnh do chính mình gửi.
 router.get('/esp32/commands', async (req, res) => {
@@ -96,14 +106,18 @@ router.get('/esp32/commands', async (req, res) => {
   res.json({ ok: true, count: rows.length, data: rows, scope: req.user.role === 'admin' ? 'all' : 'mine' });
 });
 
-// GET /api/v1/devices/esp32/stats — thống kê 24 giờ
+// GET /api/v1/devices/esp32/stats — thống kê 24 giờ (số báo động: admin = toàn hệ thống, người dùng = liên quan tới mình)
 router.get('/esp32/stats', async (req, res) => {
   const [s] = await query(
     `SELECT COUNT(*)::int AS n, ROUND(MIN(temp)::numeric,1)::float AS "minTemp", ROUND(MAX(temp)::numeric,1)::float AS "maxTemp",
             ROUND(AVG(temp)::numeric,1)::float AS "avgTemp", ROUND(AVG(hum)::numeric,0)::float AS "avgHum"
      FROM telemetry WHERE ts >= now() - interval '1 day'`
   );
-  const [a] = await query(`SELECT COUNT(*)::int AS n FROM events WHERE type = 'BAO_DONG' AND ts >= now() - interval '1 day'`);
+  const [a] = req.user.role === 'admin'
+    ? await query(`SELECT COUNT(*)::int AS n FROM events WHERE type = 'BAO_DONG' AND ts >= now() - interval '1 day'`)
+    : await query(`SELECT COUNT(*)::int AS n FROM events e WHERE e.type = 'BAO_DONG' AND e.ts >= now() - interval '1 day' AND (e.uid IN (SELECT uid FROM cards WHERE owner_id = $1)
+           OR EXISTS (SELECT 1 FROM parking_sessions s WHERE s.user_id = $1 AND s.entered_at <= e.ts
+                      AND (s.exited_at IS NULL OR s.exited_at >= e.ts)))`, [req.user.id]);
   res.json({ ok: true, data: { ...s, alarms: a.n } });
 });
 
@@ -194,7 +208,7 @@ async function handle(req, res, kind) {
     [req.user.id, kind, payload, label]);
   const [me] = await query('SELECT full_name FROM users WHERE id = $1', [req.user.id]);
   const who = (me && me.full_name) || req.user.username;
-  if (!req.user.username.startsWith('tc_')) await parking.notice(null, 'warn', `Yêu cầu điều khiển: ${label}`, `${who} muốn "${label}". Duyệt hoặc từ chối ở trang Tổng quan.`, 'overview').catch(() => {});
+  if (!req.user.username.startsWith('tc_')) await parking.notice(null, 'warn', `Yêu cầu điều khiển: ${label}`, `${who} muốn "${label}". Duyệt hoặc từ chối ở trang Xử lý yêu cầu.`, 'requests').catch(() => {});
   res.status(202).json({ ok: true, pending: true, request: { id: row.id, label, status: 'pending' } });
 }
 

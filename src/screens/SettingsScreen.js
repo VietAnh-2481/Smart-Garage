@@ -185,7 +185,7 @@ export function EditContact({ device, collapsible = true }) {
 
 // Admin: yêu cầu quên mật khẩu chưa gửi được mã tự động (người dùng dùng SĐT hoặc chưa cấu hình email)
 //   Bấm "Tạo mã" -> hiện mã 6 số -> nhắn cho người dùng qua SMS/Zalo theo SĐT đã đăng ký
-function ResetRequests({ device }) {
+export function ResetRequests({ device }) {
   const [rows, setRows] = useState([]);
   const [codes, setCodes] = useState({});
   const [err, setErr] = useState('');

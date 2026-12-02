@@ -66,6 +66,9 @@ export default function OverviewScreen({ device, go, wide }) {
   const toggleArm = () => run(() => device.security(!(s.armed || s.alarm)));
   // Người dùng chỉ xem: thao tác thành yêu cầu gửi admin duyệt
   const viewOnly = device.mode === 'backend' && !isAdmin(device);
+  const pm = device.pendingMore || {};
+  const reqTotal = (device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
+    + (pm.late || 0) + (pm.refunds || 0) + (pm.deposits || 0);
   const name = (device.user?.fullName || device.user?.username || '').trim().split(' ').pop();
   const hour = new Date().getHours();
   const greet = hour < 11 ? tr('Chào buổi sáng') : hour < 14 ? tr('Chào buổi trưa') : hour < 18 ? tr('Chào buổi chiều') : tr('Chào buổi tối');
@@ -126,10 +129,10 @@ export default function OverviewScreen({ device, go, wide }) {
         </View>
       </View>
 
-      {device.user?.role === 'admin' && device.pendingCount > 0 ? (
-        <Pressable onPress={() => go?.('settings')} style={o.notice}>
+      {device.user?.role === 'admin' && reqTotal > 0 ? (
+        <Pressable onPress={() => go?.('requests')} style={o.notice}>
           <View style={o.noticeDot} />
-          <Text style={o.noticeText}>{device.pendingCount} yêu cầu đăng ký đang chờ duyệt</Text>
+          <Text style={o.noticeText}>{reqTotal} yêu cầu của người dùng đang chờ xử lý</Text>
           <Text style={o.noticeLink}>Xem ›</Text>
         </Pressable>
       ) : null}

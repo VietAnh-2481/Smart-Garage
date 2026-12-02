@@ -78,6 +78,12 @@ export default function ProfileScreen({ device, go }) {
       <Text style={st.section}>TÀI KHOẢN</Text>
       <View style={st.group}>
         <Item icon={<UserIcon size={18} color={colors.text} />} label="Thông tin cá nhân" sub="Họ tên, email, số điện thoại, mật khẩu" onPress={() => go?.('account')} />
+        {admin ? (
+          <Item icon="✓" label="Xử lý yêu cầu" sub="Tài khoản, thẻ, điều khiển, báo bận, đặt cọc, hoàn cọc, quên mật khẩu"
+            badge={(device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
+              + (device.pendingMore?.late || 0) + (device.pendingMore?.refunds || 0) + (device.pendingMore?.deposits || 0)}
+            onPress={() => go?.('requests')} />
+        ) : null}
         <Item icon={<BellIcon size={18} color={colors.text} />} label="Thông báo" badge={device.unreadNotifs} onPress={() => go?.('notifications')} />
         <Item icon={<CardIcon size={18} color={colors.text} />} label="Gửi xe & thanh toán" sub="Vé gửi xe, phí, mã QR mở cổng" onPress={() => go?.('parking')} />
         <Item icon={<CalendarIcon size={18} color={colors.text} />} label="Báo bận / đến trễ" sub="Xin gia hạn giữ chỗ khi có việc đột xuất" onPress={() => go?.('booking')} />
