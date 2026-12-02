@@ -72,6 +72,5 @@ esp32/secrets.h
 backend/
 esp32/
 broker/
-mock-esp32/
 docs/
 api/
