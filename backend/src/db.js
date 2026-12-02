@@ -88,6 +88,8 @@ function init() {
       await db.query(`CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON telemetry(ts)`);
       await db.query(`ALTER TABLE telemetry ADD COLUMN IF NOT EXISTS door TEXT`); // trạng thái cửa gara
       await db.query(`ALTER TABLE telemetry ADD COLUMN IF NOT EXISTS slot BOOLEAN`); // chỗ đỗ P1 có xe?
+      await db.query(`ALTER TABLE telemetry ADD COLUMN IF NOT EXISTS slot2 BOOLEAN`); // chỗ đỗ P2 có xe?
+      await db.query(`ALTER TABLE telemetry ADD COLUMN IF NOT EXISTS dark BOOLEAN`);  // cảm biến ánh sáng: trời tối?
       await db.query(`CREATE TABLE IF NOT EXISTS events (
         id   BIGSERIAL PRIMARY KEY,
         ts   TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -193,6 +195,40 @@ function init() {
       // Đỗ sai chỗ: mốc bắt đầu sai chỗ + tiền phạt (cộng vào phí khi ra)
       await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS wrong_since TIMESTAMPTZ`);
       await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS penalty INT NOT NULL DEFAULT 0`);
+      // Khách do người dùng mở cổng từ app (tính phí vào tài khoản người mở)
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS guest BOOLEAN NOT NULL DEFAULT false`);
+      // Quẹt ra rồi: theo dõi ô đỗ vài phút, xe chưa rời -> mở lại lượt gửi
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS exit_check_until TIMESTAMPTZ`);
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS exit_confirmed BOOLEAN NOT NULL DEFAULT false`);
+      // Đã nhắc lần 2 về việc đỗ sai chỗ chưa
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS wrong_reminded BOOLEAN NOT NULL DEFAULT false`);
+      // Hạn giữ chỗ (mặc định giờ bắt đầu + 60 phút; admin duyệt báo bận thì kéo dài)
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS grace_until TIMESTAMPTZ`);
+      // Báo bận / đến trễ: lý do + ảnh, admin duyệt -> gia hạn
+      await db.query(`CREATE TABLE IF NOT EXISTS late_requests (
+        id              SERIAL PRIMARY KEY,
+        reservation_id  INT NOT NULL REFERENCES reservations(id) ON DELETE CASCADE,
+        user_id         INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        reason          TEXT NOT NULL,
+        image           TEXT,
+        status          TEXT NOT NULL DEFAULT 'pending',   -- pending · approved · rejected
+        extend_minutes  INT,
+        admin_note      TEXT,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+        decided_at      TIMESTAMPTZ)`);
+      // Người dùng thao tác điều khiển -> thành YÊU CẦU, admin duyệt mới gửi lệnh xuống ESP32
+      await db.query(`CREATE TABLE IF NOT EXISTS control_requests (
+        id          SERIAL PRIMARY KEY,
+        user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,                       -- control · security
+        payload     JSONB NOT NULL,
+        label       TEXT NOT NULL,
+        status      TEXT NOT NULL DEFAULT 'pending',     -- pending · done · failed · rejected · expired · cancelled
+        error       TEXT,
+        decided_by  TEXT,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        decided_at  TIMESTAMPTZ)`);
+      await db.query(`CREATE INDEX IF NOT EXISTS control_requests_status ON control_requests (status, id)`);
       // Nhập sai mã cổng -> giới hạn số lần thử (chống dò mã 6 số)
       await db.query(`CREATE TABLE IF NOT EXISTS gate_attempts (
         id BIGSERIAL PRIMARY KEY, user_id INT REFERENCES users(id) ON DELETE CASCADE,

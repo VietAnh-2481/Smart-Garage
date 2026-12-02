@@ -138,15 +138,18 @@ router.post('/login', async (req, res) => {
 // GET /api/v1/auth/me — thông tin người đang đăng nhập (+ số yêu cầu chờ duyệt nếu là admin)
 router.get('/me', requireAuth, async (req, res) => {
   const [u] = await query('SELECT username, role, full_name, email, phone, avatar FROM users WHERE id = $1', [req.user.id]);
-  let pendingCount = 0, pendingCards = 0, pendingResets = 0;
+  let pendingCount = 0, pendingCards = 0, pendingResets = 0, pendingControls = 0;
   if (u.role === 'admin') {
     pendingCount = (await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`))[0].n;
     pendingCards = (await query(`SELECT COUNT(*)::int AS n FROM cards WHERE status = 'pending'`))[0].n;
     pendingResets = (await query(`SELECT COUNT(*)::int AS n FROM password_resets WHERE used = false AND delivered = false AND expires_at > now()`))[0].n;
+    try {
+      pendingControls = (await query(`SELECT COUNT(*)::int AS n FROM control_requests WHERE status = 'pending' AND created_at > now() - interval '10 minutes'`))[0].n;
+    } catch { /* bảng mới chưa sẵn sàng */ }
   }
   let unreadNotifs = 0;
   try { unreadNotifs = (await buildNotifications({ id: req.user.id, role: u.role })).unread; } catch { /* bảng mới chưa sẵn sàng */ }
-  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, unreadNotifs });
+  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, pendingControls, unreadNotifs });
 });
 
 // PUT /api/v1/auth/me/avatar  {"image":"data:image/jpeg;base64,..."} — đổi ảnh đại diện (app đã thu nhỏ ~192px)
