@@ -64,6 +64,12 @@
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#051524"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "9795514f-efe6-400e-a170-f49e5f8f1a03"
+      }
+    },
+    "owner": "vanhne1611"
   }
 }
