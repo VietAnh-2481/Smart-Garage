@@ -27,7 +27,9 @@ const cleanLabel = (v) => (typeof v === 'string' ? v.trim().slice(0, 40) : '') |
 const isAdmin = (req) => req.user.role === 'admin';
 
 const CARD_COLUMNS = `c.id, c.uid, c.label, c.status, c.locked,
-  u.username AS "ownerUsername", u.full_name AS "ownerName", u.status AS "ownerStatus",
+  u.username AS "ownerUsername", u.full_name AS "ownerName", u.status AS "ownerStatus", u.email AS "ownerEmail", u.phone AS "ownerPhone",
+  (SELECT COUNT(*)::int FROM events e WHERE e.uid = c.uid AND e.ts > now() - interval '7 days') AS "gateScans",
+  (SELECT to_char(MAX(e.ts) AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') FROM events e WHERE e.uid = c.uid) AS "lastSeen",
   to_char(c.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') AS "createdAt",
   (SELECT to_char(MAX(e.ts) AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') FROM events e WHERE e.uid = c.uid AND e.type = 'RFID') AS "lastUsed"`;
 
@@ -75,12 +77,24 @@ router.get('/access', async (req, res) => {
 router.post('/', async (req, res) => {
   const uid = normalizeUid(req.body?.uid);
   if (!uid) return res.status(400).json({ ok: false, error: 'Mã thẻ không hợp lệ (ví dụ 1D 34 E9 00)' });
-  if ((await query('SELECT 1 FROM cards WHERE uid = $1', [uid])).length) {
-    return res.status(409).json({ ok: false, error: 'Thẻ này đã được đăng ký' });
+  // Mỗi thẻ chỉ xin duyệt 1 lần: đã có yêu cầu / đã có chủ -> báo rõ, không tạo yêu cầu lặp
+  const [ex] = await query('SELECT status, owner_id FROM cards WHERE uid = $1', [uid]);
+  if (ex) {
+    const mine = ex.owner_id === req.user.id;
+    const error = ex.status === 'pending'
+      ? (mine ? 'Bạn đã gửi yêu cầu cho thẻ này rồi — đang chờ quản trị viên duyệt' : 'Thẻ này đang được một tài khoản khác xin duyệt')
+      : (mine ? 'Thẻ này đã là thẻ của bạn' : 'Thẻ này đã thuộc tài khoản khác');
+    return res.status(409).json({ ok: false, error });
   }
   const label = cleanLabel(req.body?.label);
 
   if (!isAdmin(req)) {
+    // Chỉ xin duyệt THẺ LẠ: thẻ phải được quẹt ở đầu đọc cổng (trong 7 ngày) mà chưa thuộc ai
+    //   -> chặn gõ bừa mã thẻ không có thật; admin thấy rõ thẻ đã quẹt ở cổng lúc nào, ai xin
+    const [{ n: seen }] = await query(`SELECT COUNT(*)::int AS n FROM events WHERE uid = $1 AND ts > now() - interval '7 days'`, [uid]);
+    if (!seen) {
+      return res.status(400).json({ ok: false, error: 'Chỉ xin duyệt được thẻ lạ đã quẹt ở cổng — hãy quẹt thẻ ở đầu đọc 1 lần rồi chọn trong danh sách "Thẻ lạ vừa quét"' });
+    }
     // Client đăng ký thẻ của chính mình -> chờ admin duyệt
     const [{ n }] = await query(`SELECT COUNT(*)::int AS n FROM cards WHERE owner_id = $1 AND status = 'pending'`, [req.user.id]);
     if (n >= MAX_PENDING_PER_USER) return res.status(429).json({ ok: false, error: 'Bạn đang có quá nhiều thẻ chờ duyệt' });
