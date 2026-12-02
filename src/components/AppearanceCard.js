@@ -46,7 +46,7 @@ export default function AppearanceCard() {
       <Segmented
         value={prefs.lang}
         onChange={(l) => l !== prefs.lang && choose({ lang: l })}
-        options={[{ label: '🇻🇳  Tiếng Việt', value: 'vi' }, { label: '🇬🇧  English', value: 'en' }]}
+        options={[{ label: 'Tiếng Việt', value: 'vi' }, { label: 'English', value: 'en' }]} // không dùng cờ emoji: Windows hiện thành chữ "VN"/"GB"
       />
       <Hint>{tr('App sẽ tải lại để áp dụng.')}</Hint>
     </Card>

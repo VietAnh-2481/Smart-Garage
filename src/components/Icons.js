@@ -42,7 +42,7 @@ export function BellIcon({ size = 22, color = '#fff' }) {
 }
 
 // Ghim bản đồ: hình giọt nước (ô vuông bo 3 góc xoay 45°) + lỗ tròn ở giữa
-export function PinIcon({ size = 22, color = '#fff', hole = 'rgba(0,0,0,0.55)' }) {
+export function PinIcon({ size = 22, color = '#fff', hole = '#FFFFFF' }) {
   const d = size * 0.72;
   return (
     <View style={{ width: size, height: size, alignItems: 'center', paddingTop: size * 0.02 }}>
@@ -126,5 +126,47 @@ export function WalletIcon({ size = 22, color = '#fff' }) {
         <View style={{ width: 2.4 * s, height: 2.4 * s, borderRadius: 2 * s, backgroundColor: color }} />
       </View>
     </View>
+  );
+}
+
+// Quét mã QR: 4 góc khung ngắm + vạch quét ở giữa (thanh dưới đáy: ra/vào cổng + thanh toán)
+export function ScanQrIcon({ size = 22, color = '#fff' }) {
+  const s = size / 22;
+  const c = (pos) => (
+    <View style={{ position: 'absolute', width: 7 * s, height: 7 * s, borderColor: color, ...pos }} />
+  );
+  const w = 2.2 * s, r = 2.5 * s;
+  return (
+    <View style={{ width: size, height: size }}>
+      {c({ top: 1 * s, left: 1 * s, borderTopWidth: w, borderLeftWidth: w, borderTopLeftRadius: r })}
+      {c({ top: 1 * s, right: 1 * s, borderTopWidth: w, borderRightWidth: w, borderTopRightRadius: r })}
+      {c({ bottom: 1 * s, left: 1 * s, borderBottomWidth: w, borderLeftWidth: w, borderBottomLeftRadius: r })}
+      {c({ bottom: 1 * s, right: 1 * s, borderBottomWidth: w, borderRightWidth: w, borderBottomRightRadius: r })}
+      <View style={{ position: 'absolute', left: 3.5 * s, right: 3.5 * s, top: 10 * s, height: 2 * s, borderRadius: s, backgroundColor: color }} />
+    </View>
+  );
+}
+
+// Bánh răng (Cài đặt): 8 răng bo nhẹ + lỗ tròn giữa, vẽ bằng SVG cho nét đều
+export function GearIcon({ size = 22, color = '#fff' }) {
+  const Svg = require('react-native-svg').default;
+  const { Path, Circle } = require('react-native-svg');
+  const teeth = 8, ro = 10.2, ri = 7.7, cx = 12, cy = 12;
+  let d = '';
+  for (let i = 0; i < teeth; i++) {
+    const a = (i / teeth) * Math.PI * 2;
+    const w = Math.PI / teeth;               // nửa bước răng
+    const pts = [[ri, a - w * 0.95], [ro, a - w * 0.45], [ro, a + w * 0.45], [ri, a + w * 0.95]];
+    pts.forEach(([r, t], j) => {
+      const x = (cx + r * Math.cos(t)).toFixed(2), y = (cy + r * Math.sin(t)).toFixed(2);
+      d += (i === 0 && j === 0 ? 'M' : 'L') + x + ',' + y + ' ';
+    });
+  }
+  d += 'Z';
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d={d} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
+      <Circle cx={cx} cy={cy} r={3.2} fill="none" stroke={color} strokeWidth={2} />
+    </Svg>
   );
 }

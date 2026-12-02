@@ -35,24 +35,37 @@ export function FadeIn({ children, delay = 0, style }) {
   );
 }
 
-// Rê chuột vào (máy tính): khối nổi nhẹ lên + bóng đổ + một vệt sáng lướt qua.
+// Rê chuột vào (máy tính): khối nổi nhẹ lên + bóng đổ + một vệt sáng lướt qua ĐÚNG 1 LẦN.
+// Di chuột bên trong khối (qua các nút con) không chạy lại; phải rê ra ngoài rồi rê vào lại mới lướt tiếp.
 // Điện thoại không có rê chuột nên không ảnh hưởng.
 export function HoverLift({ children, style, outerStyle, lift = 5, disabled = false }) {
   const v = useRef(new Animated.Value(0)).current;
   const shine = useRef(new Animated.Value(0)).current;
   const [w, setW] = useState(260);
   const [hover, setHover] = useState(false);
+  const inside = useRef(false);   // chuột đang ở trong khối
+  const leaveTimer = useRef(null);
   const enter = () => {
     if (disabled) return;
+    // Rê qua nút con: trình duyệt báo "ra" rồi "vào" lại liền -> huỷ lần "ra" đó, không lướt lại
+    if (leaveTimer.current) { clearTimeout(leaveTimer.current); leaveTimer.current = null; }
+    if (inside.current) return;
+    inside.current = true;
     setHover(true);
     Animated.spring(v, { toValue: 1, speed: 18, bounciness: 7, useNativeDriver: NATIVE }).start();
     shine.setValue(0);
     Animated.timing(shine, { toValue: 1, duration: 750, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }).start();
   };
   const leave = () => {
-    setHover(false);
-    Animated.spring(v, { toValue: 0, speed: 18, bounciness: 4, useNativeDriver: NATIVE }).start();
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    leaveTimer.current = setTimeout(() => {
+      leaveTimer.current = null;
+      inside.current = false;
+      setHover(false);
+      Animated.spring(v, { toValue: 0, speed: 18, bounciness: 4, useNativeDriver: NATIVE }).start();
+    }, 120);
   };
+  useEffect(() => () => leaveTimer.current && clearTimeout(leaveTimer.current), []);
   return (
     <Pressable onHoverIn={enter} onHoverOut={leave} style={[{ cursor: 'auto' }, outerStyle]}>
       <Animated.View
@@ -80,23 +93,43 @@ export function Card({ title, right, children, style, collapsible = false, defau
   const head = (title || right) && (
     <View style={[styles.cardHead, !open && { marginBottom: 0 }]}>
       {title ? (
-        <View style={{ flexShrink: 1 }}>
+        <View style={{ flexShrink: 1, flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {collapsible ? <Chevron open={open} /> : null}
           <Text style={styles.cardTitle}>{title}</Text>
         </View>
       ) : <View />}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        {right}
-        {collapsible ? <FlipPill open={open} /> : null}
-      </View>
+      {right ? (
+        // Không đủ chỗ thì phần bên phải (số liệu, nút) xuống dòng, nằm sát phải — tiêu đề không bị ép chữ
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginLeft: 'auto', flexShrink: 1 }}>
+          {right}
+        </View>
+      ) : null}
     </View>
   );
   return (
     <FadeIn style={{ marginBottom: (StyleSheet.flatten(style)?.marginBottom ?? 16) }}>
       <HoverLift lift={3} style={[styles.card, square && styles.cardSquare, style, { marginBottom: 0 }]}>
-        {collapsible ? <Pressable onPress={toggle} hitSlop={6}>{head}</Pressable> : head}
+        {collapsible ? <Pressable onPress={toggle} hitSlop={6} style={{ outlineStyle: 'none' }} accessibilityRole="button" accessibilityState={{ expanded: open }}>{head}</Pressable> : head}
         {open ? <FadeIn>{children}</FadeIn> : null}
       </HoverLift>
     </FadeIn>
+  );
+}
+
+// Mũi tên đóng/mở: ▸ khi đóng, xoay xuống ▾ khi mở
+export function Chevron({ open, size = 24 }) {
+  const r = useRef(new Animated.Value(open ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(r, { toValue: open ? 1 : 0, duration: 180, easing: Easing.out(Easing.quad), useNativeDriver: NATIVE }).start();
+  }, [open, r]);
+  return (
+    <View style={[styles.chevBox, { width: size, height: size, borderRadius: size / 2 }]}>
+      <Animated.View style={{ width: 12, height: 12, transform: [{ rotate: r.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '90deg'] }) }] }}>
+        {/* chữ ">" vẽ bằng 2 nét: nhìn rõ trên mọi máy, không phụ thuộc font */}
+        <View style={[styles.chevBar, { top: 2.6, transform: [{ rotate: '45deg' }] }]} />
+        <View style={[styles.chevBar, { top: 6.6, transform: [{ rotate: '-45deg' }] }]} />
+      </Animated.View>
+    </View>
   );
 }
 
@@ -188,7 +221,7 @@ export function DayGroups({ items, getTs = (x) => x.ts, render, initial = 5, ale
         return (
           <View key={g.key} style={[styles.dayBox, isOpen && styles.dayBoxOpen]}>
             <Pressable onPress={() => toggle(g.key, isOpen)} style={({ hovered }) => [styles.dayHead, hovered && { backgroundColor: colors.hover }]}>
-              <Text style={styles.dayChev}>{isOpen ? '▾' : '▸'}</Text>
+              <Text style={styles.dayChev}>{isOpen ? '▾' : '▸'}</Text>{/* mục con: mũi tên nhỏ */}
               <Text style={styles.dayTitle}>{dayLabel(g.key)}</Text>
               {alerts ? <View style={[styles.dayCount, { backgroundColor: colors.redSoft }]}><Text style={[styles.dayCountText, { color: colors.red }]}>{alerts} cảnh báo</Text></View> : null}
               <View style={styles.dayCount}><Text style={styles.dayCountText}>{g.items.length}</Text></View>
@@ -310,6 +343,8 @@ export const styles = StyleSheet.create({
   dayBoxOpen: { borderColor: colors.accentLine },
   dayHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11 },
   dayChev: { color: colors.accent, fontSize: 13, width: 14 },
+  chevBox: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
+  chevBar: { position: 'absolute', left: 2.5, width: 7.5, height: 2.4, borderRadius: 1.2, backgroundColor: colors.accent },
   dayTitle: { flex: 1, color: colors.text, fontWeight: '800', fontSize: 14 },
   dayCount: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: colors.accentSoft },
   dayCountText: { color: colors.accent, fontWeight: '800', fontSize: 11.5 },
@@ -327,7 +362,7 @@ export const styles = StyleSheet.create({
     marginBottom: 16,
   },
   cardSquare: { borderRadius: 16 },
-  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  cardHead: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', columnGap: 10, rowGap: 6, marginBottom: 16 },
   cardTitle: { color: colors.text, fontSize: 16, fontWeight: '700', letterSpacing: -0.2 },
   cardTitleBar: { display: 'none' },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.accentLine, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
