@@ -90,7 +90,8 @@ router.get('/esp32/events', async (req, res) => {
 router.delete('/esp32/test-events', async (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên' });
   const ev = await query(
-    `DELETE FROM events WHERE msg LIKE 'tc:%' OR msg ILIKE '%Test Client%' OR msg ILIKE '%tc\\_client\\_%' OR msg ILIKE '%Test card%' RETURNING id`);
+    // chỉ đúng câu do bộ test tạo ra (không dò chữ chung chung -> không xoá nhầm nhật ký thật)
+    `DELETE FROM events WHERE msg LIKE 'tc:%' OR msg LIKE 'tc\\_client\\_%' OR msg LIKE '%Test card của Test Client%' OR msg LIKE 'Test Client qu%' RETURNING id`);
   const cm = await query(`DELETE FROM commands WHERE username LIKE 'tc\\_%' RETURNING id`);
   res.json({ ok: true, events: ev.length, commands: cm.length });
 });

@@ -42,7 +42,7 @@ module.exports = {
   mqtt: {
     url: process.env.MQTT_URL || 'mqtt://localhost:1883',   // EMQX: mqtts://<address>:8883
     username: process.env.MQTT_USER || 'backend',
-    password: process.env.MQTT_PASS || 'backend123',
+    password: process.env.MQTT_PASS || '',
   },
 
   // Broker cho app/website nhận realtime (WebSocket). Tài khoản CHỈ ĐỌC,
@@ -50,7 +50,7 @@ module.exports = {
   mqttWeb: {
     url: process.env.MQTT_WS_URL || 'ws://localhost:9001/mqtt', // EMQX: wss://<address>:8084/mqtt
     username: process.env.MQTT_WEB_USER || 'app',
-    password: process.env.MQTT_WEB_PASS || 'app123',
+    password: process.env.MQTT_WEB_PASS || '',
   },
 
   topics: {
