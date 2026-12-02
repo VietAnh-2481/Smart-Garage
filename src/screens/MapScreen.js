@@ -82,6 +82,8 @@ export default function MapScreen({ device }) {
   const [googleKey, setGoogleKey] = useState('');   // admin nhập -> dùng Google Maps
   const [provider, setProvider] = useState('osm');  // osm (OpenFreeMap) | google
   const [mapStyle, setMapStyle] = useState('map');  // map | satellite
+  const [pickFor, setPickFor] = useState(null);     // 'from' | 'to': đang chờ chạm bản đồ để chọn điểm
+  const myPos = useRef(null);                        // vị trí của tôi lần gần nhất { lat, lng, at }
   const [mapErr, setMapErr] = useState('');
   const admin = device.user?.role === 'admin' || device.mode === 'mqtt';
   const send = (cmd) => map.current?.send(cmd);
@@ -133,6 +135,7 @@ export default function MapScreen({ device }) {
     setLocating(true); setMsg('');
     try {
       const p = await fetchMyLocation();
+      myPos.current = { ...p, at: Date.now() };
       send({ type: 'me', lat: p.lat, lng: p.lng });
       if (focus) send({ type: 'focus', lat: p.lat, lng: p.lng });
       return p;
@@ -142,6 +145,33 @@ export default function MapScreen({ device }) {
     } finally { setLocating(false); }
   };
   const goGarage = () => send({ type: 'focus', lat: gp.lat, lng: gp.lng });
+  // Nút ghim tròn trên bản đồ: lướt đi chỗ khác rồi bấm -> bay về vị trí của tôi
+  const recenter = () => {
+    const m = myPos.current;
+    if (m && Date.now() - m.at < 120000) { send({ type: 'me', lat: m.lat, lng: m.lng }); send({ type: 'focus', lat: m.lat, lng: m.lng }); }
+    else locateMe(true);
+  };
+
+  // ---------- Gán điểm cho ô Từ / Đến ----------
+  const ptLabel = (lat, lng) => `Điểm trên bản đồ (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+  const setPoint = (which, pt, label) => {
+    if (which === 'from') { setFrom({ text: '', point: pt, label }); send({ type: 'origin', lat: pt.lat, lng: pt.lng, label }); }
+    else { setTo({ text: '', point: pt, label, garage: false }); send({ type: 'target', lat: pt.lat, lng: pt.lng, label }); }
+  };
+  const useMyLocationFor = async (which) => {
+    setPickFor(null);
+    const p = await locateMe(true);
+    if (!p) return;
+    if (which === 'from') { setFrom({ text: '', point: p, label: 'Vị trí của tôi' }); send({ type: 'clearOrigin' }); }
+    else setPoint('to', p, 'Vị trí của tôi');
+  };
+  const onMapTap = (lat, lng) => {
+    if (!pickFor) return;
+    setPoint(pickFor, { lat, lng }, ptLabel(lat, lng));
+    setPickFor(null);
+  };
+  const clearFrom = () => { setFrom({ text: '', point: null, label: '' }); send({ type: 'clearOrigin' }); };
+  const clearTo = () => { setTo({ text: '', point: null, label: '', garage: false }); send({ type: 'clearTarget' }); };
 
   // ---------- Tìm địa chỉ ----------
   const doSearch = async () => {
@@ -275,13 +305,15 @@ export default function MapScreen({ device }) {
           <View style={st.routeRow}>
             <View style={st.routeTag}><View style={[st.dot, { borderColor: colors.accent }]} /><Text style={st.routeTagText}>Từ</Text></View>
             {from.point ? (
-              <Pressable onPress={() => setFrom({ text: '', point: null, label: '' })} style={[st.input, st.fixed]}>
+              <Pressable onPress={clearFrom} style={[st.input, st.fixed]}>
                 <Text style={st.fixedText} numberOfLines={1}>{from.label}</Text><Text style={st.clear}>✕</Text>
               </Pressable>
             ) : (
               <TextInput value={from.text} onChangeText={(t) => setFrom({ text: t, point: null, label: '' })} placeholder="Để trống = vị trí của tôi"
-                placeholderTextColor={colors.faint} style={[st.input, { flex: 1 }]} onSubmitEditing={() => showRoute()} />
+                placeholderTextColor={colors.faint} style={[st.input, { flex: 1, minWidth: 0 }]} onSubmitEditing={() => showRoute()}
+                autoComplete="off" autoCorrect={false} textContentType="none" />
             )}
+            <PointButtons which="from" pickFor={pickFor} onMine={useMyLocationFor} onPick={(w) => setPickFor(pickFor === w ? null : w)} />
           </View>
           <View style={st.swapRow}>
             <View style={st.swapLine} />
@@ -291,14 +323,21 @@ export default function MapScreen({ device }) {
           <View style={st.routeRow}>
             <View style={st.routeTag}><PinIcon size={13} color={colors.red} hole={colors.surface} /><Text style={st.routeTagText}>Đến</Text></View>
             {to.garage || to.point ? (
-              <Pressable onPress={() => setTo({ text: '', point: null, label: '', garage: false })} style={[st.input, st.fixed]}>
+              <Pressable onPress={clearTo} style={[st.input, st.fixed]}>
                 <Text style={st.fixedText} numberOfLines={1}>{to.garage ? garageName : to.label}</Text><Text style={st.clear}>✕</Text>
               </Pressable>
             ) : (
               <TextInput value={to.text} onChangeText={(t) => setTo({ text: t, point: null, label: '', garage: false })} placeholder="Nhập điểm đến"
-                placeholderTextColor={colors.faint} style={[st.input, { flex: 1 }]} onSubmitEditing={() => showRoute()} />
+                placeholderTextColor={colors.faint} style={[st.input, { flex: 1, minWidth: 0 }]} onSubmitEditing={() => showRoute()}
+                autoComplete="off" autoCorrect={false} textContentType="none" />
             )}
           </View>
+          {pickFor ? (
+            <View style={st.pickBar}>
+              <Text style={st.pickText}>Chạm vào bản đồ bên dưới để chọn điểm {pickFor === 'from' ? 'xuất phát' : 'đến'}</Text>
+              <Text onPress={() => setPickFor(null)} style={st.pickCancel}>Huỷ</Text>
+            </View>
+          ) : null}
           {!to.garage ? (
             <Pressable onPress={() => setTo({ text: '', point: null, label: '', garage: true })} style={({ hovered }) => [st.quick, hovered && { backgroundColor: colors.hover }]}>
               <Text style={[st.quickText, { fontWeight: '900' }]}>P</Text><Text style={st.quickText}>Đến nhà xe</Text>
@@ -328,8 +367,18 @@ export default function MapScreen({ device }) {
 
       {/* ---- Bản đồ: không có nút nào đè lên ---- */}
       <FadeIn style={st.mapCard}>
-        <GarageMap key={provider} ref={map} center={gp} style={{ height: mapH }} provider={provider} googleKey={googleKey}
-          onError={(m) => { setMapErr(m); setProvider('osm'); }} />
+        <View>
+          <GarageMap key={provider} ref={map} center={gp} style={{ height: mapH }} provider={provider} googleKey={googleKey}
+            onError={(m) => { setMapErr(m); setProvider('osm'); }} onTap={onMapTap} />
+          {pickFor ? (
+            <View pointerEvents="none" style={st.pickBadge}><Text style={st.pickBadgeText}>Chạm để chọn điểm {pickFor === 'from' ? 'xuất phát (A)' : 'đến'}</Text></View>
+          ) : null}
+          {/* Nút ghim tròn: về vị trí của tôi (nhỏ, nằm góc như Google Maps) */}
+          <Pressable onPress={recenter} accessibilityLabel="Về vị trí của tôi" hitSlop={6}
+            style={({ hovered, pressed }) => [st.fab, (hovered || pressed) && { backgroundColor: colors.hover }]}>
+            {locating ? <Text style={{ color: colors.accent, fontWeight: '900' }}>…</Text> : <Locate />}
+          </Pressable>
+        </View>
 
         {/* Kiểu bản đồ + nguồn */}
         <View style={st.styleRow}>
@@ -444,6 +493,39 @@ function CtrlBtn({ label, onPress, a11y }) {
     <Pressable onPress={onPress} accessibilityLabel={a11y} style={({ hovered, pressed }) => [st.ctrlBtn, (hovered || pressed) && { backgroundColor: colors.hover }]}>
       <Text style={st.ctrlBtnText}>{label}</Text>
     </Pressable>
+  );
+}
+
+// Biểu tượng "vị trí của tôi" kiểu ngắm (tròn + 4 vạch)
+function Locate({ color = colors.accent }) {
+  const bar = (pos) => <View style={{ position: 'absolute', backgroundColor: color, borderRadius: 1, ...pos }} />;
+  return (
+    <View style={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: color, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color }} />
+      </View>
+      {bar({ top: 0, left: 10, width: 2, height: 4 })}{bar({ bottom: 0, left: 10, width: 2, height: 4 })}
+      {bar({ left: 0, top: 10, width: 4, height: 2 })}{bar({ right: 0, top: 10, width: 4, height: 2 })}
+    </View>
+  );
+}
+
+// 2 nút cạnh ô Từ / Đến: dùng vị trí của tôi · chọn điểm bằng cách chạm bản đồ
+function PointButtons({ which, pickFor, onMine, onPick, pick = true }) {
+  const on = pickFor === which;
+  return (
+    <View style={{ flexDirection: 'row', gap: 6 }}>
+      <Pressable onPress={() => onMine(which)} accessibilityLabel={which === 'from' ? 'Đi từ vị trí của tôi' : 'Đến vị trí của tôi'}
+        style={({ hovered }) => [st.ptBtn, hovered && { backgroundColor: colors.hover }]}>
+        <Locate />
+      </Pressable>
+      {pick ? (
+        <Pressable onPress={() => onPick(which)} accessibilityLabel="Chọn điểm trên bản đồ"
+          style={({ hovered }) => [st.ptBtn, on && st.ptBtnOn, hovered && !on && { backgroundColor: colors.hover }]}>
+          <PinIcon size={17} color={on ? '#FFFFFF' : colors.red} hole={on ? colors.accent : colors.surface} />
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -600,7 +682,16 @@ const st = {
   resultOn: { backgroundColor: colors.redSoft },
   resultName: { color: colors.text, fontWeight: '800', fontSize: 14 },
   resultAddr: { color: colors.muted, fontSize: 12, marginTop: 1 },
-  routeRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  routeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  ptBtn: { outlineStyle: 'none', width: 44, height: 46, borderRadius: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  ptBtnOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  pickBar: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.accentSoft, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9, marginTop: 10 },
+  pickText: { flex: 1, color: colors.accent, fontWeight: '700', fontSize: 13 },
+  pickCancel: { color: colors.red, fontWeight: '800', fontSize: 13 },
+  pickBadge: { position: 'absolute', top: 12, alignSelf: 'center', backgroundColor: colors.dark, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 },
+  pickBadgeText: { color: '#FFFFFF', fontWeight: '800', fontSize: 12.5 },
+  fab: { outlineStyle: 'none', position: 'absolute', right: 12, bottom: 34, width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: colors.line, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
   routeTag: { width: 54, flexDirection: 'row', alignItems: 'center', gap: 6 },
   routeTagText: { color: colors.muted, fontWeight: '800', fontSize: 13 },
   dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 3, backgroundColor: colors.surface },
