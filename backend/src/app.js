@@ -14,7 +14,7 @@ const jsonSmall = express.json({ limit: '10kb' });
 const jsonAvatar = express.json({ limit: '300kb' });
 const jsonPhoto = express.json({ limit: '900kb' });
 app.use((req, res, next) => (req.path === '/api/v1/auth/me/avatar' ? jsonAvatar
-  : /^\/api\/v1\/reservations\/\d+\/late$/.test(req.path) ? jsonPhoto : jsonSmall)(req, res, next));
+  : /^\/api\/v1\/reservations\/(\d+\/late|refunds\/\d+\/(done|dispute|reply))$/.test(req.path) ? jsonPhoto : jsonSmall)(req, res, next));
 
 // Ghi log mỗi request API (xem ở Vercel → Logs, hoặc Terminal khi chạy trên máy)
 app.use('/api', (req, res, next) => {

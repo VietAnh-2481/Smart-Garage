@@ -221,11 +221,14 @@ router.get('/refunds', async (req, res) => {
   const admin = req.user.role === 'admin';
   const cols = `f.id, f.amount, f.reason, f.code, f.status, f.admin_note AS "note", f.done_by AS "doneBy",
     f.created_at AS "createdAt", f.done_at AS "doneAt", u.username, u.full_name AS "fullName",
-    u.refund_bin AS bin, u.refund_bank AS bank, u.refund_account AS account, u.refund_name AS "accountName"`;
+    u.refund_bin AS bin, u.refund_bank AS bank, u.refund_account AS account, u.refund_name AS "accountName",
+    f.proof_image AS "proofImage", f.dispute_status AS "disputeStatus", f.dispute_reason AS "disputeReason", f.dispute_image AS "disputeImage",
+    f.dispute_at AS "disputeAt", f.dispute_count AS "disputeCount", f.reply_note AS "replyNote", f.reply_image AS "replyImage",
+    f.reply_at AS "replyAt", f.reply_by AS "replyBy"`;
   const rows = admin
-    ? await query(`(SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status = 'pending' ORDER BY f.id)
+    ? await query(`(SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status = 'pending' OR f.dispute_status = 'open' ORDER BY f.id)
                    UNION ALL
-                   (SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status <> 'pending' ORDER BY f.id DESC LIMIT 20)`)
+                   (SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status <> 'pending' AND f.dispute_status IS DISTINCT FROM 'open' ORDER BY f.id DESC LIMIT 20)`)
     : await query(`SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.user_id = $1 ORDER BY f.id DESC LIMIT 20`, [req.user.id]);
   const data = rows.map((x) => ({
     ...x,
@@ -235,17 +238,22 @@ router.get('/refunds', async (req, res) => {
   }));
   res.json({ ok: true, data });
 });
+const IMG_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const imgOk = (v) => typeof v === 'string' && IMG_RE.test(v) && v.length <= 800000;
 async function decideRefund(req, res, status) {
   if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên xử lý hoàn cọc' });
   const note = clean(req.body && req.body.note, 200) || null;
+  const proof = req.body && req.body.image;
+  // Chống gian lận: bấm "đã chuyển hoàn" phải kèm ảnh biên lai chuyển khoản (người dùng xem được)
+  if (status === 'done' && !imgOk(proof)) return res.status(400).json({ ok: false, error: 'Đính kèm ảnh biên lai chuyển khoản trước khi xác nhận đã hoàn' });
   const [f] = await query(
-    `UPDATE refunds SET status = $2, admin_note = $3, done_by = $4, done_at = now() WHERE id = $1 AND status = 'pending' RETURNING *`,
-    [Number(req.params.id), status, note, req.user.username]);
+    `UPDATE refunds SET status = $2, admin_note = $3, done_by = $4, done_at = now(), proof_image = $5 WHERE id = $1 AND status = 'pending' RETURNING *`,
+    [Number(req.params.id), status, note, req.user.username, status === 'done' ? proof : null]);
   if (!f) return res.status(409).json({ ok: false, error: 'Khoản hoàn này đã được xử lý' });
   if (status === 'done') {
     const [u] = await query('SELECT refund_bank, refund_account FROM users WHERE id = $1', [f.user_id]);
     const acc = u && u.refund_account ? ` vào ${u.refund_bank} ···${u.refund_account.slice(-4)}` : '';
-    await P.notice(f.user_id, 'ok', `Đã hoàn ${P.fmtVnd(f.amount)} tiền cọc`, `Quản trị viên đã chuyển trả${acc} (nội dung HOAN COC ${f.code}).${note ? ' ' + note : ''}`, 'booking');
+    await P.notice(f.user_id, 'ok', `Đã hoàn ${P.fmtVnd(f.amount)} tiền cọc`, `Quản trị viên đã chuyển trả${acc} (nội dung HOAN COC ${f.code}), kèm ảnh biên lai.${note ? ' ' + note : ''} Chưa nhận được tiền? Bấm "Tôi chưa nhận được tiền" ở mục Hoàn tiền cọc.`, 'booking');
   } else {
     await P.notice(f.user_id, 'warn', 'Yêu cầu hoàn cọc không được duyệt', note || `Khoản hoàn ${P.fmtVnd(f.amount)} (${f.code}) bị từ chối.`, 'booking');
   }
@@ -253,6 +261,51 @@ async function decideRefund(req, res, status) {
 }
 router.post('/refunds/:id/done', (req, res) => decideRefund(req, res, 'done'));
 router.post('/refunds/:id/reject', (req, res) => decideRefund(req, res, 'rejected'));
+
+// KHIẾU NẠI: người dùng báo chưa nhận được tiền hoàn (khoản admin đã bấm "đã chuyển")
+//   POST /refunds/:id/dispute {reason, image?}   (chủ khoản hoàn)
+//   POST /refunds/:id/reply {note, image}        (admin: trả lời kèm ảnh bằng chứng đã chuyển)
+//   POST /refunds/:id/redo {note}                (admin: thừa nhận chưa chuyển -> mở lại để chuyển hoàn)
+router.post('/refunds/:id/dispute', async (req, res) => {
+  const reason = clean(req.body && req.body.reason, 500);
+  const image = req.body && req.body.image;
+  if (reason.length < 10) return res.status(400).json({ ok: false, error: 'Ghi rõ lý do (ít nhất 10 ký tự), ví dụ: đã kiểm tra sao kê ngày … không thấy tiền' });
+  if (image && !imgOk(image)) return res.status(400).json({ ok: false, error: 'Ảnh không hợp lệ hoặc quá lớn' });
+  const [f] = await query(
+    `UPDATE refunds SET dispute_status = 'open', dispute_reason = $3, dispute_image = $4, dispute_at = now(), dispute_count = dispute_count + 1
+     WHERE id = $1 AND user_id = $2 AND status = 'done' AND dispute_status IS DISTINCT FROM 'open' AND dispute_count < 3 RETURNING *`,
+    [Number(req.params.id), req.user.id, reason, image || null]);
+  if (!f) return res.status(409).json({ ok: false, error: 'Không khiếu nại được khoản này (chưa được báo đã chuyển, đang chờ admin trả lời, hoặc đã khiếu nại quá 3 lần — liên hệ trực tiếp quản trị viên)' });
+  const [u] = await query('SELECT full_name, username FROM users WHERE id = $1', [req.user.id]);
+  await P.notice(null, 'danger', `Khiếu nại: chưa nhận tiền hoàn ${P.fmtVnd(f.amount)}`,
+    `${(u && (u.full_name || u.username)) || 'Người dùng'} báo chưa nhận được tiền hoàn cọc (${f.code}): "${reason.slice(0, 120)}". Vào Xử lý yêu cầu → Khiếu nại để trả lời kèm bằng chứng.`, 'requests');
+  res.json({ ok: true });
+});
+router.post('/refunds/:id/reply', async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên' });
+  const note = clean(req.body && req.body.note, 500);
+  const image = req.body && req.body.image;
+  if (!imgOk(image)) return res.status(400).json({ ok: false, error: 'Đính kèm ảnh bằng chứng đã chuyển (biên lai / sao kê)' });
+  if (note.length < 5) return res.status(400).json({ ok: false, error: 'Ghi nội dung trả lời cho người dùng' });
+  const [f] = await query(
+    `UPDATE refunds SET dispute_status = 'answered', reply_note = $2, reply_image = $3, reply_at = now(), reply_by = $4
+     WHERE id = $1 AND dispute_status = 'open' RETURNING *`, [Number(req.params.id), note, image, req.user.username]);
+  if (!f) return res.status(409).json({ ok: false, error: 'Khiếu nại này đã được xử lý' });
+  await P.notice(f.user_id, 'info', 'Quản trị viên đã trả lời khiếu nại hoàn cọc',
+    `"${note.slice(0, 160)}" — kèm ảnh bằng chứng. Xem ở mục Hoàn tiền cọc; vẫn chưa nhận được thì khiếu nại tiếp.`, 'booking');
+  res.json({ ok: true });
+});
+router.post('/refunds/:id/redo', async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên' });
+  const note = clean(req.body && req.body.note, 300) || 'Quản trị viên kiểm tra lại và sẽ chuyển hoàn lại cho bạn.';
+  const [f] = await query(
+    `UPDATE refunds SET status = 'pending', dispute_status = 'answered', reply_note = $2, reply_image = NULL, reply_at = now(), reply_by = $3,
+       proof_image = NULL, done_at = NULL, done_by = NULL
+     WHERE id = $1 AND dispute_status = 'open' RETURNING *`, [Number(req.params.id), note, req.user.username]);
+  if (!f) return res.status(409).json({ ok: false, error: 'Khiếu nại này đã được xử lý' });
+  await P.notice(f.user_id, 'warn', 'Khoản hoàn cọc được chuyển lại', `${note} Bạn sẽ nhận thông báo khi tiền được chuyển.`, 'booking');
+  res.json({ ok: true });
+});
 
 // ---------------------------------------------------------------------
 // BÁO BẬN / ĐẾN TRỄ: người đặt gửi lý do (+ ảnh), email tới admin; admin duyệt thì gia hạn giữ chỗ

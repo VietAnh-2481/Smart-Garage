@@ -1,16 +1,17 @@
 // =====================================================================
-// Refunds.js — HOÀN TIỀN CỌC giữ chỗ
-//   Người dùng: lưu tài khoản nhận hoàn (ngân hàng + số TK + tên) · xem các khoản hoàn và trạng thái
-//   Admin     : danh sách chờ hoàn, mã VietQR chuyển thẳng vào tài khoản người dùng (đúng số tiền + nội dung),
-//               chuyển xong bấm "Đã chuyển hoàn" -> người dùng nhận thông báo; hoặc "Từ chối"
+// Refunds.js — HOÀN TIỀN CỌC giữ chỗ (có chống gian lận)
+//   Người dùng: lưu tài khoản nhận hoàn · xem khoản hoàn + ẢNH BIÊN LAI admin gửi
+//               chưa nhận được tiền -> "Tôi chưa nhận được tiền" (khiếu nại, kèm lý do + ảnh sao kê)
+//   Admin     : chuyển hoàn bằng VietQR tới tài khoản người dùng -> bắt buộc đính kèm biên lai mới bấm "Đã chuyển hoàn"
+//               khiếu nại -> trả lời kèm ảnh bằng chứng, hoặc thừa nhận chưa chuyển và "Chuyển lại"
 //   Khi nào được hoàn: huỷ trước giờ bắt đầu từ 2 giờ · admin huỷ lượt · cọc tới sau khi lượt đã hết hạn
 // =====================================================================
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
+import { ActivityIndicator, Image, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Card, Hint, Tag } from './ui';
 import { colors } from '../theme';
 import TransferBox from './TransferBox';
+import { pickPhoto } from './Avatar';
 
 const vnd = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
 const when = (t) => (t ? new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '');
@@ -24,11 +25,50 @@ export const BANKS = [
   ['970449', 'LPBank'], ['970431', 'Eximbank'], ['970454', 'BVBank (Bản Việt)'], ['970428', 'Nam A Bank'],
 ];
 
-const STATUS = {
-  pending: ['CHỜ HOÀN', false, true],
-  done: ['ĐÃ HOÀN', true, false],
-  rejected: ['TỪ CHỐI', false, true],
-};
+// Trạng thái hiển thị (gộp cả khiếu nại)
+const statusOf = (f) => (f.disputeStatus === 'open' ? ['ĐANG KHIẾU NẠI', 'danger']
+  : f.status === 'pending' ? ['CHỜ HOÀN', 'warn'] : f.status === 'done' ? ['ĐÃ HOÀN', 'ok'] : ['TỪ CHỐI', 'danger']);
+
+// Ảnh nhỏ bấm để phóng to
+function Thumb({ uri, label }) {
+  const [big, setBig] = useState(false);
+  if (!uri) return null;
+  return (
+    <>
+      <Pressable onPress={() => setBig(true)} style={st.thumbWrap} accessibilityLabel={'Xem ' + label}>
+        <Image source={{ uri }} style={st.thumb} resizeMode="cover" />
+        <Text style={st.thumbLabel}>{label} ›</Text>
+      </Pressable>
+      {big ? (
+        <Modal transparent visible animationType="fade" onRequestClose={() => setBig(false)}>
+          <Pressable style={st.zoomBg} onPress={() => setBig(false)}>
+            <Image source={{ uri }} style={st.zoomImg} resizeMode="contain" />
+            <Text style={st.zoomHint}>Chạm để đóng</Text>
+          </Pressable>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+// Ô chọn ảnh (biên lai / sao kê / bằng chứng)
+function PhotoPick({ value, onChange, label }) {
+  const [err, setErr] = useState('');
+  const pick = async () => {
+    setErr('');
+    try { const img = await pickPhoto(1200); if (img) onChange(img); } catch (e) { setErr(e.message); }
+  };
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Pressable onPress={pick} style={st.attach}><Text style={st.attachText}>{value ? 'Đổi ảnh' : label}</Text></Pressable>
+        {value ? <Pressable onPress={() => onChange(null)}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Bỏ ảnh</Text></Pressable> : null}
+      </View>
+      {value ? <Image source={{ uri: value }} style={{ width: 120, height: 120, borderRadius: 10 }} resizeMode="cover" /> : null}
+      {err ? <Text style={{ color: colors.red, fontSize: 12 }}>{err}</Text> : null}
+    </View>
+  );
+}
 
 // ---------------------------------------------------------------------
 // Người dùng
@@ -44,16 +84,14 @@ export function MyRefunds({ device }) {
   useEffect(() => { load(); }, [load]);
   if (!list || acc === undefined) return null;
   const pending = list.filter((x) => x.status === 'pending');
-  // Chưa từng có khoản hoàn và đã lưu tài khoản -> không chiếm chỗ
   if (!list.length && acc && !edit) return null;
   return (
-    <Card title="Hoàn tiền cọc" collapsible defaultOpen={!!pending.length}
+    <Card title="Hoàn tiền cọc" collapsible defaultOpen={!!pending.length || list.some((x) => x.status === 'done' && x.disputeStatus !== 'open' && !x.disputeCount)}
       right={pending.length ? <Tag text={`${pending.length} chờ hoàn`} danger /> : null}>
       <Hint style={{ marginBottom: 10 }}>
-        Được hoàn cọc khi huỷ trước giờ bắt đầu từ 2 giờ, khi quản trị viên huỷ lượt, hoặc khi cọc tới sau lúc lượt đã hết hạn. Huỷ sát giờ hoặc không tới thì không hoàn.
+        Được hoàn cọc khi huỷ trước giờ bắt đầu từ 2 giờ, khi quản trị viên huỷ lượt, hoặc khi cọc tới sau lúc lượt đã hết hạn. Quản trị viên chuyển xong sẽ gửi kèm ảnh biên lai; chưa nhận được tiền thì bấm khiếu nại.
       </Hint>
 
-      {/* Tài khoản nhận hoàn */}
       {acc && !edit ? (
         <View style={st.accBox}>
           <View style={{ flex: 1 }}>
@@ -69,22 +107,85 @@ export function MyRefunds({ device }) {
       )}
 
       {list.length ? <Text style={[st.accLabel, { marginTop: 14, marginBottom: 4 }]}>Các khoản hoàn</Text> : null}
-      {list.map((f) => {
-        const [t, on, danger] = STATUS[f.status] || STATUS.pending;
-        return (
-          <View key={f.id} style={st.row}>
-            <View style={{ flex: 1 }}>
-              <Text style={st.amount}>{vnd(f.amount)} <Text style={st.code}>· {f.code}</Text></Text>
-              <Text style={st.sub}>{f.reason} · {when(f.createdAt)}</Text>
-              {f.status === 'done' ? <Text style={[st.sub, { color: colors.green }]}>Đã chuyển {when(f.doneAt)}{f.note ? ' · ' + f.note : ''}</Text> : null}
-              {f.status === 'rejected' && f.note ? <Text style={[st.sub, { color: colors.red }]}>{f.note}</Text> : null}
-              {f.status === 'pending' && !acc ? <Text style={[st.sub, { color: colors.red }]}>Cần nhập tài khoản nhận hoàn ở trên</Text> : null}
-            </View>
-            <Tag text={t} on={on} danger={danger && f.status === 'rejected'} />
-          </View>
-        );
-      })}
+      {list.map((f) => <MyRefundItem key={f.id} f={f} acc={acc} device={device} onChange={load} />)}
     </Card>
+  );
+}
+
+function MyRefundItem({ f, acc, device, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [image, setImage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [t, tone] = statusOf(f);
+  const send = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await device.api(`/reservations/refunds/${f.id}/dispute`, { method: 'POST', body: { reason, image } });
+      setOpen(false); setReason(''); setImage(null); onChange?.();
+    } catch (e) { setMsg(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <View style={st.row}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ flex: 1 }}>
+          <Text style={st.amount}>{vnd(f.amount)} <Text style={st.code}>· {f.code}</Text></Text>
+          <Text style={st.sub}>{f.reason} · {when(f.createdAt)}</Text>
+        </View>
+        <Tag text={t} on={tone === 'ok'} danger={tone === 'danger'} />
+      </View>
+
+      {f.status === 'pending' && !acc ? <Text style={[st.sub, { color: colors.red }]}>Cần nhập tài khoản nhận hoàn ở trên</Text> : null}
+      {f.status === 'pending' && acc ? <Text style={st.sub}>Đang chờ quản trị viên chuyển vào {acc.bank} ···{String(acc.account).slice(-4)}</Text> : null}
+      {f.status === 'rejected' && f.note ? <Text style={[st.sub, { color: colors.red }]}>{f.note}</Text> : null}
+
+      {f.status === 'done' ? (
+        <View style={st.doneBox}>
+          <Text style={[st.sub, { color: colors.green, fontWeight: '700' }]}>Quản trị viên báo đã chuyển lúc {when(f.doneAt)}{f.note ? ' · ' + f.note : ''}</Text>
+          <Thumb uri={f.proofImage} label="Ảnh biên lai chuyển khoản" />
+        </View>
+      ) : null}
+
+      {/* Khiếu nại + trả lời */}
+      {f.disputeAt ? (
+        <View style={st.disputeBox}>
+          <Text style={st.disputeTitle}>Khiếu nại của bạn · {when(f.disputeAt)}</Text>
+          <Text style={st.sub}>"{f.disputeReason}"</Text>
+          <Thumb uri={f.disputeImage} label="Ảnh bạn gửi" />
+          {f.disputeStatus === 'open' ? <Text style={[st.sub, { color: colors.orange, fontWeight: '700' }]}>Đang chờ quản trị viên trả lời…</Text> : null}
+          {f.replyAt ? (
+            <View style={st.replyBox}>
+              <Text style={st.replyTitle}>Quản trị viên trả lời · {when(f.replyAt)}</Text>
+              <Text style={st.sub}>{f.replyNote}</Text>
+              <Thumb uri={f.replyImage} label="Ảnh bằng chứng" />
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
+      {f.status === 'done' && f.disputeStatus !== 'open' && (f.disputeCount || 0) < 3 ? (
+        open ? (
+          <View style={st.form}>
+            <Text style={st.formTitle}>Báo chưa nhận được tiền</Text>
+            <TextInput value={reason} onChangeText={setReason} multiline placeholder="Ví dụ: đã kiểm tra sao kê tài khoản ngày …, không thấy khoản HOAN COC …"
+              placeholderTextColor={colors.faint} style={[st.input, { minHeight: 70, textAlignVertical: 'top' }]} />
+            <PhotoPick value={image} onChange={setImage} label="Đính kèm ảnh sao kê (nên có)" />
+            {msg ? <Text style={{ color: colors.red, fontSize: 13 }}>{msg}</Text> : null}
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+              <Pressable onPress={send} disabled={busy} style={[st.btnDanger, busy && { opacity: 0.6 }]}>
+                {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={st.btnText}>Gửi khiếu nại</Text>}
+              </Pressable>
+              <Pressable onPress={() => setOpen(false)}><Text style={st.link}>Huỷ</Text></Pressable>
+            </View>
+          </View>
+        ) : (
+          <Pressable onPress={() => setOpen(true)} style={st.complainBtn}>
+            <Text style={st.complainText}>{f.disputeCount ? 'Vẫn chưa nhận được — khiếu nại tiếp' : 'Tôi chưa nhận được tiền'}</Text>
+          </Pressable>
+        )
+      ) : null}
+    </View>
   );
 }
 
@@ -128,83 +229,179 @@ function AccountForm({ device, initial, onSaved, onCancel, urgent }) {
   );
 }
 
+
 // ---------------------------------------------------------------------
-// Admin
+// Admin: chuyển hoàn (bắt buộc ảnh biên lai)
 // ---------------------------------------------------------------------
-export function AdminRefunds({ device }) {
-  const narrow = useWindowDimensions().width < 760; // điện thoại: QR + số tiền canh giữa (giống khung chuyển tiền gửi xe)
+function useRefundList(device) {
   const [list, setList] = useState(null);
-  const [busy, setBusy] = useState(null);
   const [err, setErr] = useState('');
-  const [showDone, setShowDone] = useState(false);
-  const load = useCallback(() => {
-    device.api('/reservations/refunds').then((r) => setList(r.data || [])).catch((e) => setErr(e.message));
-  }, [device.api]); // eslint-disable-line react-hooks/exhaustive-deps
+  const load = useCallback(() => device.api('/reservations/refunds').then((r) => setList(r.data || [])).catch((e) => setErr(e.message)), [device.api]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  return { list, err, load };
+}
+
+export function AdminRefunds({ device, onChange }) {
+  const { list, err, load } = useRefundList(device);
+  const [showDone, setShowDone] = useState(false);
   if (!list) return null;
   const pending = list.filter((x) => x.status === 'pending');
-  const done = list.filter((x) => x.status !== 'pending');
-  if (!list.length) return null;
-  const act = async (f, what) => {
-    setBusy(f.id); setErr('');
-    try { await device.api(`/reservations/refunds/${f.id}/${what}`, { method: 'POST', body: {} }); load(); }
-    catch (e) { setErr(e.message); } finally { setBusy(null); }
-  };
-  const copy = (t) => { try { if (Platform.OS === 'web' && navigator.clipboard) navigator.clipboard.writeText(t); } catch { /* bỏ qua */ } };
+  const done = list.filter((x) => x.status !== 'pending' && x.disputeStatus !== 'open');
+  if (!pending.length && !done.length) return null;
   return (
     <Card title="Hoàn tiền cọc (quản trị)" collapsible right={pending.length ? <Tag text={`${pending.length} chờ hoàn`} danger /> : <Tag text="ĐÃ XỬ LÝ HẾT" />}>
       {err ? <Text style={{ color: colors.red, marginBottom: 8 }}>{err}</Text> : null}
       {pending.length === 0 ? <Hint>Không có khoản nào cần hoàn.</Hint> : null}
-      {pending.map((f) => (
-        <View key={f.id} style={st.adminItem}>
-          <Text style={st.sub}>Hoàn cho <Text style={{ fontWeight: '800', color: colors.text }}>{f.fullName || f.username}</Text> <Text style={{ color: colors.faint }}>@{f.username}</Text> · {f.reason} · {when(f.createdAt)}</Text>
-          <TransferBox qr={f.qr} amount={f.amount} kicker="CẦN HOÀN TRẢ" kickerColor={colors.green}
-            bank={f.bank} accountNo={f.account} accountName={f.accountName} content={f.content}
-            empty={f.account ? null : 'Người dùng chưa nhập tài khoản nhận hoàn — chờ họ nhập ở trang Bãi đỗ & đặt chỗ'}
-            steps={f.account ? [
-              'Mở app ngân hàng của bãi xe → chọn Quét QR (mã này chuyển tới tài khoản của NGƯỜI DÙNG).',
-              `Kiểm tra người thụ hưởng là ${f.accountName}, đúng số tiền ${vnd(f.amount)}, nội dung ${f.content}.`,
-              'Chuyển xong bấm "Đã chuyển hoàn" — người dùng nhận thông báo ngay.',
-            ] : []} />
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            {busy === f.id ? <ActivityIndicator color={colors.accent} /> : (
-              <>
-                <Pressable onPress={() => act(f, 'done')} disabled={!f.account} style={[st.btn, !f.account && { opacity: 0.45 }]}>
-                  <Text style={st.btnText}>Đã chuyển hoàn</Text>
-                </Pressable>
-                <Pressable onPress={() => act(f, 'reject')} style={st.btnNo}><Text style={{ color: colors.red, fontWeight: '800' }}>Từ chối</Text></Pressable>
-              </>
-            )}
-          </View>
-        </View>
-      ))}
+      {pending.map((f) => <RefundTransfer key={f.id} f={f} device={device} onDone={() => { load(); onChange?.(); }} />)}
       {done.length ? (
         <>
           <Pressable onPress={() => setShowDone((v) => !v)} style={{ paddingTop: 10, alignItems: 'center' }}>
             <Text style={st.link}>{showDone ? 'Thu gọn' : `Đã xử lý gần đây (${done.length})`}</Text>
           </Pressable>
-          {showDone ? done.map((f) => (
-            <View key={f.id} style={st.row}>
-              <View style={{ flex: 1 }}>
-                <Text style={st.amount}>{vnd(f.amount)} <Text style={st.code}>· {f.fullName || f.username}</Text></Text>
-                <Text style={st.sub}>{f.code} · {when(f.doneAt)}{f.doneBy ? ' · ' + f.doneBy : ''}</Text>
+          {showDone ? done.map((f) => {
+            const [t, tone] = statusOf(f);
+            return (
+              <View key={f.id} style={st.row}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={st.amount}>{vnd(f.amount)} <Text style={st.code}>· {f.fullName || f.username}</Text></Text>
+                    <Text style={st.sub}>{f.code} · {when(f.doneAt)}{f.doneBy ? ' · ' + f.doneBy : ''}{f.disputeCount ? ` · ${f.disputeCount} lần khiếu nại` : ''}</Text>
+                  </View>
+                  <Tag text={t} on={tone === 'ok'} danger={tone === 'danger'} />
+                </View>
+                <Thumb uri={f.proofImage} label="Biên lai đã gửi" />
               </View>
-              <Tag text={(STATUS[f.status] || STATUS.done)[0]} on={f.status === 'done'} danger={f.status === 'rejected'} />
-            </View>
-          )) : null}
+            );
+          }) : null}
         </>
       ) : null}
     </Card>
   );
 }
 
+// 1 khoản cần hoàn: admin là người CHUYỂN -> cần QR + thông tin người nhận; hướng dẫn rút gọn; bắt buộc biên lai
+function RefundTransfer({ f, device, onDone }) {
+  const [proof, setProof] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const act = async (what) => {
+    setBusy(true); setMsg('');
+    try { await device.api(`/reservations/refunds/${f.id}/${what}`, { method: 'POST', body: what === 'done' ? { image: proof } : {} }); onDone?.(); }
+    catch (e) { setMsg(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <View style={st.adminItem}>
+      <Text style={st.sub}>Hoàn cho <Text style={{ fontWeight: '800', color: colors.text }}>{f.fullName || f.username}</Text> <Text style={{ color: colors.faint }}>@{f.username}</Text> · {f.reason} · {when(f.createdAt)}</Text>
+      {f.replyNote && f.replyBy ? <Text style={[st.sub, { color: colors.orange }]}>Chuyển lại sau khiếu nại: {f.replyNote}</Text> : null}
+      <TransferBox qr={f.qr} amount={f.amount} kicker="CẦN HOÀN TRẢ" kickerColor={colors.green}
+        bank={f.bank} accountNo={f.account} accountName={f.accountName} content={f.content}
+        empty={f.account ? null : 'Người dùng chưa nhập tài khoản nhận hoàn — chờ họ nhập'}
+        steps={f.account ? ['Quét mã bằng app ngân hàng của bãi xe, kiểm tra đúng người thụ hưởng rồi chuyển. Chuyển xong chụp biên lai và đính kèm bên dưới.'] : []}>
+        {f.account ? (
+          <View style={{ gap: 8 }}>
+            <PhotoPick value={proof} onChange={setProof} label="Đính kèm ảnh biên lai (bắt buộc)" />
+            {msg ? <Text style={{ color: colors.red, fontSize: 13 }}>{msg}</Text> : null}
+            {busy ? <ActivityIndicator color={colors.accent} style={{ alignSelf: 'flex-start' }} /> : (
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable onPress={() => act('done')} disabled={!proof} style={[st.btn, !proof && { opacity: 0.45 }]}><Text style={st.btnText}>Đã chuyển hoàn</Text></Pressable>
+                <Pressable onPress={() => act('reject')} style={st.btnNo}><Text style={{ color: colors.red, fontWeight: '800' }}>Từ chối</Text></Pressable>
+              </View>
+            )}
+            <Text style={[st.sub, { fontSize: 11.5 }]}>Người dùng xem được ảnh biên lai và có thể khiếu nại nếu chưa nhận được tiền.</Text>
+          </View>
+        ) : null}
+      </TransferBox>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------
+// Admin: khiếu nại "chưa nhận được tiền hoàn"
+// ---------------------------------------------------------------------
+export function AdminDisputes({ device, onChange, showEmpty = false }) {
+  const { list, load } = useRefundList(device);
+  if (!list) return null;
+  const open = list.filter((x) => x.disputeStatus === 'open');
+  if (!open.length && !showEmpty) return null;
+  return (
+    <Card title="Khiếu nại hoàn cọc" collapsible right={<Tag text={`${open.length} chờ trả lời`} on={!open.length} danger={open.length > 0} />}>
+      {!open.length ? <Hint>Không có khiếu nại nào.</Hint> : (
+        <Hint style={{ marginBottom: 8 }}>Người dùng báo chưa nhận được tiền hoàn. Trả lời kèm ảnh bằng chứng đã chuyển (biên lai, sao kê), hoặc nếu chưa chuyển thì bấm "Chưa chuyển — chuyển lại".</Hint>
+      )}
+      {open.map((f) => <DisputeItem key={f.id} f={f} device={device} onDone={() => { load(); onChange?.(); }} />)}
+    </Card>
+  );
+}
+
+function DisputeItem({ f, device, onDone }) {
+  const [note, setNote] = useState('');
+  const [image, setImage] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const act = async (what) => {
+    setBusy(true); setMsg('');
+    try { await device.api(`/reservations/refunds/${f.id}/${what}`, { method: 'POST', body: what === 'reply' ? { note, image } : { note } }); onDone?.(); }
+    catch (e) { setMsg(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <View style={st.adminItem}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View style={{ flex: 1 }}>
+          <Text style={st.amount}>{vnd(f.amount)} <Text style={st.code}>· {f.fullName || f.username} @{f.username}</Text></Text>
+          <Text style={st.sub}>{f.code} · {f.bank} ···{String(f.account || '').slice(-4)} · báo đã chuyển {when(f.doneAt)} bởi {f.doneBy}</Text>
+        </View>
+        <Tag text={`KHIẾU NẠI LẦN ${f.disputeCount}`} danger />
+      </View>
+      <View style={st.disputeBox}>
+        <Text style={st.disputeTitle}>Người dùng khiếu nại lúc {when(f.disputeAt)}</Text>
+        <Text style={st.sub}>"{f.disputeReason}"</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+          <Thumb uri={f.disputeImage} label="Ảnh người dùng gửi" />
+          <Thumb uri={f.proofImage} label="Biên lai đã gửi trước đó" />
+        </View>
+      </View>
+      <View style={st.form}>
+        <Text style={st.formTitle}>Trả lời kèm bằng chứng</Text>
+        <TextInput value={note} onChangeText={setNote} multiline placeholder="Ví dụ: đã chuyển lúc 10:25 ngày 03/12 từ VietinBank, mã giao dịch FT…"
+          placeholderTextColor={colors.faint} style={[st.input, { minHeight: 60, textAlignVertical: 'top' }]} />
+        <PhotoPick value={image} onChange={setImage} label="Đính kèm ảnh bằng chứng (bắt buộc)" />
+        {msg ? <Text style={{ color: colors.red, fontSize: 13 }}>{msg}</Text> : null}
+        {busy ? <ActivityIndicator color={colors.accent} style={{ alignSelf: 'flex-start' }} /> : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <Pressable onPress={() => act('reply')} disabled={!image || note.trim().length < 5} style={[st.btn, (!image || note.trim().length < 5) && { opacity: 0.45 }]}>
+              <Text style={st.btnText}>Gửi trả lời</Text>
+            </Pressable>
+            <Pressable onPress={() => act('redo')} style={st.btnNo}><Text style={{ color: colors.red, fontWeight: '800' }}>Chưa chuyển — chuyển lại</Text></Pressable>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
 const st = {
+  thumbWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+  thumb: { width: 56, height: 56, borderRadius: 8, borderWidth: 1, borderColor: colors.line },
+  thumbLabel: { color: colors.accent, fontWeight: '800', fontSize: 12.5 },
+  zoomBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.85)', alignItems: 'center', justifyContent: 'center', padding: 16 },
+  zoomImg: { width: '100%', height: '85%' },
+  zoomHint: { color: '#FFFFFF', marginTop: 10, fontWeight: '700' },
+  attach: { borderWidth: 1, borderColor: colors.accentLine, backgroundColor: colors.surface, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  attachText: { color: colors.accent, fontWeight: '800', fontSize: 12.5 },
+  doneBox: { marginTop: 6, gap: 2 },
+  disputeBox: { marginTop: 8, padding: 10, borderRadius: 12, backgroundColor: colors.redSoft, borderWidth: 1, borderColor: colors.redLine, gap: 3 },
+  disputeTitle: { color: colors.red, fontWeight: '900', fontSize: 12.5 },
+  replyBox: { marginTop: 6, padding: 10, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 3 },
+  replyTitle: { color: colors.accent, fontWeight: '900', fontSize: 12.5 },
+  complainBtn: { alignSelf: 'flex-start', marginTop: 8, borderWidth: 1, borderColor: colors.redLine, backgroundColor: colors.redSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  complainText: { color: colors.red, fontWeight: '800', fontSize: 13 },
+  btnDanger: { backgroundColor: colors.red, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, marginTop: 4, alignItems: 'center', justifyContent: 'center' },
   accBox: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.sunken, borderRadius: 12, borderWidth: 1, borderColor: colors.line, padding: 12 },
   accLabel: { color: colors.muted, fontSize: 12, fontWeight: '700' },
   accValue: { color: colors.text, fontSize: 14.5, fontWeight: '800', marginTop: 2 },
   accSub: { color: colors.muted, fontSize: 12.5 },
   link: { color: colors.accent, fontWeight: '800', fontSize: 13 },
-  form: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.sunken, borderRadius: 14, padding: 12 },
+  form: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.sunken, borderRadius: 14, padding: 12, gap: 8, marginTop: 8 },
   formTitle: { color: colors.text, fontWeight: '900', fontSize: 14, marginBottom: 8 },
   chip: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
   chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
@@ -213,7 +410,7 @@ const st = {
   btn: { backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, marginTop: 8, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13.5 },
   btnNo: { backgroundColor: colors.redSoft, borderWidth: 1, borderColor: colors.redLine, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, marginTop: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line },
+  row: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line, gap: 2 },
   amount: { color: colors.text, fontWeight: '900', fontSize: 15 },
   amountBig: { color: colors.text, fontWeight: '900', fontSize: 28 },
   kicker: { color: colors.green, fontSize: 11.5, fontWeight: '900', letterSpacing: 2 },

@@ -138,7 +138,7 @@ router.post('/login', async (req, res) => {
 // GET /api/v1/auth/me — thông tin người đang đăng nhập (+ số yêu cầu chờ duyệt nếu là admin)
 router.get('/me', requireAuth, async (req, res) => {
   const [u] = await query('SELECT username, role, full_name, email, phone, avatar FROM users WHERE id = $1', [req.user.id]);
-  let pendingCount = 0, pendingCards = 0, pendingResets = 0, pendingControls = 0, pendingLate = 0, pendingRefunds = 0, pendingDeposits = 0;
+  let pendingCount = 0, pendingCards = 0, pendingResets = 0, pendingControls = 0, pendingLate = 0, pendingRefunds = 0, pendingDeposits = 0, pendingDisputes = 0;
   if (u.role === 'admin') {
     pendingCount = (await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`))[0].n;
     pendingCards = (await query(`SELECT COUNT(*)::int AS n FROM cards WHERE status = 'pending'`))[0].n;
@@ -149,11 +149,12 @@ router.get('/me', requireAuth, async (req, res) => {
     const n = async (sql) => { try { return (await query(sql))[0].n; } catch { return 0; } };
     pendingLate = await n(`SELECT COUNT(*)::int AS n FROM late_requests WHERE status = 'pending'`);
     pendingRefunds = await n(`SELECT COUNT(*)::int AS n FROM refunds WHERE status = 'pending'`);
+    pendingDisputes = await n(`SELECT COUNT(*)::int AS n FROM refunds WHERE dispute_status = 'open'`);
     pendingDeposits = await n(`SELECT COUNT(*)::int AS n FROM reservations WHERE status = 'pending' AND deposit_due_at > now()`);
   }
   let unreadNotifs = 0;
   try { unreadNotifs = (await buildNotifications({ id: req.user.id, role: u.role })).unread; } catch { /* bảng mới chưa sẵn sàng */ }
-  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, pendingControls, pendingLate, pendingRefunds, pendingDeposits, unreadNotifs });
+  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, pendingControls, pendingLate, pendingRefunds, pendingDeposits, pendingDisputes, unreadNotifs });
 });
 
 // PUT /api/v1/auth/me/avatar  {"image":"data:image/jpeg;base64,..."} — đổi ảnh đại diện (app đã thu nhỏ ~192px)
@@ -288,6 +289,10 @@ router.delete('/users/:username', requireAuth, requireAdmin, async (req, res) =>
   if (!target) return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản' });
   if (target.id === req.user.id) return res.status(400).json({ ok: false, error: 'Không thể xoá tài khoản đang đăng nhập' });
   if (await wouldRemoveLastAdmin(target, { role: 'none', status: 'none' })) return res.status(400).json({ ok: false, error: 'Phải còn ít nhất 1 quản trị viên' });
+  // Tài khoản của bộ kiểm thử (tc_*): xoá luôn lượt gửi thử CHƯA có tiền, không để lại dòng "Khách" vô chủ
+  if (target.username.startsWith('tc_')) {
+    await query('DELETE FROM parking_sessions s WHERE s.user_id = $1 AND s.paid_amount = 0 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.session_id = s.id)', [target.id]);
+  }
   await query('DELETE FROM users WHERE id = $1', [target.id]); // thẻ của người này bị xoá theo (ON DELETE CASCADE)
   res.json({ ok: true, device: await syncCardsToDevice() });
 });

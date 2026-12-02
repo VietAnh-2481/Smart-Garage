@@ -237,6 +237,17 @@ function init() {
         created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
         done_at         TIMESTAMPTZ)`);
       await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS refunds_one_per_res ON refunds (reservation_id) WHERE reservation_id IS NOT NULL`);
+      // Chống gian lận hoàn cọc: biên lai của admin + khiếu nại của người dùng + trả lời kèm bằng chứng
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS proof_image TEXT`);        // ảnh biên lai khi admin bấm đã chuyển
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS dispute_status TEXT`);     // open (chờ admin) · answered (admin đã trả lời)
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS dispute_reason TEXT`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS dispute_image TEXT`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS dispute_at TIMESTAMPTZ`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS dispute_count INT NOT NULL DEFAULT 0`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reply_note TEXT`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reply_image TEXT`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reply_at TIMESTAMPTZ`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reply_by TEXT`);
       // Thông báo đẩy: mỗi máy cài app = 1 push token (1 người có thể nhiều máy)
       await db.query(`CREATE TABLE IF NOT EXISTS push_tokens (
         token       TEXT PRIMARY KEY,
