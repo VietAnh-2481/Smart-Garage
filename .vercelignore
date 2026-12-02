@@ -11,3 +11,4 @@ backend/.env
 dist/
 .expo/
 node_modules/
+google-services.json

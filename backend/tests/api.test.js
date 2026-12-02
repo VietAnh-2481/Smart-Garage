@@ -5,7 +5,7 @@
 // Chạy với máy chủ cloud:
 //   cd backend
 //   $env:BASE_URL="https://smart-garage-app.vercel.app"; npm test
-// Tuỳ chọn: $env:ADMIN_PASS="..."  (nếu đã đổi mật khẩu admin)
+// BẮT BUỘC: $env:ADMIN_PASS="mật khẩu admin"  (hoặc ghi ADMIN_PASS trong backend/.env — file này không đẩy lên git)
 //           $env:DEVICE_KEY="..."  (để chạy thêm test ESP32 gửi dữ liệu /ingest)
 //
 // Test tự tạo tài khoản/thẻ thử (tiền tố "tc_") và XOÁ hết khi chạy xong.
@@ -15,7 +15,9 @@ const assert = require('node:assert');
 
 const BASE = (process.env.BASE_URL || 'https://smart-garage-app.vercel.app') + '/api/v1';
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
-const ADMIN_PASS = process.env.ADMIN_PASS || 'Admin@123';
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env'), quiet: true });
+const ADMIN_PASS = process.env.ADMIN_PASS || '';
+if (!ADMIN_PASS) throw new Error('Đặt biến ADMIN_PASS (mật khẩu admin) trước khi chạy test');
 const DEVICE_KEY = process.env.DEVICE_KEY || '';
 const RUN = Date.now().toString(36).slice(-5);           // hậu tố để không trùng giữa các lần chạy
 const CLIENT = { username: 'tc_client_' + RUN, password: 'Test@123', fullName: 'Test Client', phone: '09' + String(Date.now()).slice(-8) };
@@ -38,6 +40,7 @@ async function call(path, { method = 'GET', body, token, raw, headers = {} } = {
 test.after(async () => {
   if (!adminToken) return;
   await call('/auth/users/' + CLIENT.username, { method: 'DELETE', token: adminToken });
+  await call('/devices/esp32/test-events', { method: 'DELETE', token: adminToken }); // dọn nhật ký thử
   const cards = await call('/cards', { token: adminToken });
   for (const c of cards.body.data || []) if (c.uid === TEST_UID) await call('/cards/' + c.id, { method: 'DELETE', token: adminToken });
 });
@@ -405,6 +408,33 @@ test('TC-API-034 user control becomes a request: only admin can approve, user ca
   const st = Object.fromEntries(mine.body.data.map((x) => [x.id, x.status]));
   assert.strictEqual(st[id], 'rejected');
   assert.strictEqual(st[sec.body.request.id], 'cancelled');
+});
+
+test('TC-API-035 push token: invalid rejected, valid saved for the account, removed on logout', async () => {
+  const bad = await call('/auth/me/push-token', { method: 'POST', token: clientToken, body: { token: 'abc', platform: 'android' } });
+  assert.strictEqual(bad.status, 400);
+  const tok = `ExponentPushToken[tc${RUN}test]`;
+  const ok = await call('/auth/me/push-token', { method: 'POST', token: clientToken, body: { token: tok, platform: 'android' } });
+  assert.strictEqual(ok.status, 200);
+  const noAuth = await call('/auth/me/push-token', { method: 'POST', body: { token: tok } });
+  assert.strictEqual(noAuth.status, 401, 'phải đăng nhập mới lưu được token');
+  const del = await call('/auth/me/push-token', { method: 'DELETE', token: clientToken, body: { token: tok } });
+  assert.strictEqual(del.status, 200);
+});
+
+test('TC-API-036 deposit refund: user saves a refund account, only admin can settle refunds', async () => {
+  const bad = await call('/reservations/refund-account', { method: 'PUT', token: clientToken, body: { bin: '970415', bank: 'VietinBank', account: '12', name: 'TEST' } });
+  assert.strictEqual(bad.status, 400, 'số tài khoản sai phải bị từ chối');
+  const ok = await call('/reservations/refund-account', { method: 'PUT', token: clientToken, body: { bin: '970415', bank: 'VietinBank', account: '0123456789', name: 'test client' } });
+  assert.strictEqual(ok.status, 200);
+  const got = await call('/reservations/refund-account', { token: clientToken });
+  assert.strictEqual(got.body.data.account, '0123456789');
+  assert.strictEqual(got.body.data.name, 'TEST CLIENT', 'tên chủ tài khoản viết hoa như trên ngân hàng');
+  const mine = await call('/reservations/refunds', { token: clientToken });
+  assert.strictEqual(mine.status, 200);
+  assert.ok(Array.isArray(mine.body.data));
+  const settle = await call('/reservations/refunds/1/done', { method: 'POST', token: clientToken, body: {} });
+  assert.strictEqual(settle.status, 403, 'người dùng không tự đánh dấu đã hoàn');
 });
 
 test('TC-API-014 locked account loses access immediately', async () => {

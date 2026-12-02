@@ -59,3 +59,10 @@ broker/stderr.log
 
 # Thong tin bi mat cua ESP32 (mat khau MQTT, DEVICE_KEY)
 esp32/secrets.h
+
+# Khoá tài khoản dịch vụ Firebase (FCM V1) — tuyệt đối không commit
+*firebase-adminsdk*.json
+*service-account*.json
+
+# Cấu hình Firebase của app Android: không đẩy lên GitHub (EAS Build vẫn lấy qua .easignore)
+google-services.json

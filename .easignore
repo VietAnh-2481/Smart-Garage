@@ -1,0 +1,77 @@
+# .easignore — danh sách file KHÔNG tải lên EAS Build (thay cho .gitignore khi build APK)
+# Giống .gitignore nhưng GIỮ google-services.json (app Android cần để nhận thông báo đẩy)
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# Broker: file sinh ra khi chay
+broker/passwd
+broker/data/
+broker/mosquitto.log
+
+# Log khi chay backend/broker an
+backend/server.log
+backend/server-error.log
+broker/stdout.log
+broker/stderr.log
+
+# Vercel CLI
+.vercel
+
+.vercel
+.env*
+
+# Thong tin bi mat cua ESP32 (mat khau MQTT, DEVICE_KEY)
+esp32/secrets.h
+
+# Khoá tài khoản dịch vụ Firebase (FCM V1) — tuyệt đối không commit
+*firebase-adminsdk*.json
+*service-account*.json
+
+# Cấu hình Firebase của app Android: không đẩy lên GitHub (EAS Build vẫn lấy qua .easignore)
+
+# Thư mục không cần cho app điện thoại
+backend/
+esp32/
+broker/
+mock-esp32/
+docs/
+api/

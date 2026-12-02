@@ -25,7 +25,7 @@ Fill **Actual Result / Status / Evidence** when you run a case. Status: **Pass /
 | Title | Verify a user can log in with a valid account |
 | Priority | High |
 | Preconditions | Account `admin` exists and is active; phone has Internet. |
-| Test Data | Username `admin`, password `Admin@123` |
+| Test Data | Username `admin`, password = mật khẩu admin hiện tại (biến `ADMIN_PASS`, không ghi trong tài liệu) |
 | Test Steps | 1. Open the app.<br>2. Enter the test data on the "Đăng nhập" tab.<br>3. Tap "Đăng nhập". |
 | Expected Result | The dashboard opens within 5 seconds.<br>Header shows 3 green indicators: Máy chủ · Broker · ESP32. |
 | Actual Result | |
@@ -417,8 +417,10 @@ Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env
 | TC-API-032 | Verify admin overview statistics: daily entries/exits/revenue for every day of the range, 24-hour distribution and totals; client 403 | Medium | Pass |
 | TC-API-033 | Verify late notice: short reason 400, valid request 201, duplicate 409, list admin-only; admin approval extends the hold time | Medium | Pass |
 | TC-API-034 | Verify user control becomes a request (202 pending, duplicate reused), user cannot approve (403), admin reject works, decided request cannot be approved again (409), user can cancel own pending request | High | Pass |
+| TC-API-035 | Verify push token API: invalid token 400, valid token saved for the logged-in account, no token without login (401), token removed on logout | Medium | Pass |
+| TC-API-036 | Verify deposit refund: invalid refund account 400, valid account saved (holder name upper-cased), user can list own refunds, only the admin can mark a refund as paid (403 for users) | High | Pass |
 
-Evidence: terminal output `ℹ tests 34 · ℹ pass 34 · ℹ fail 0` (take a screenshot).
+Evidence: terminal output `ℹ tests 36 · ℹ pass 36 · ℹ fail 0` (take a screenshot).
 
 ---
 
@@ -465,7 +467,7 @@ Evidence: terminal output `ℹ tests 34 · ℹ pass 34 · ℹ fail 0` (take a sc
 | End-to-End (B) | 7 | 1 | 0 | 1 | 5 | 100 % |
 | Broker (C) | 6 | 2 | 0 | 0 | 4 | 100 % |
 | Firmware (D) | 5 | 2 | 0 | 0 | 3 | 100 % |
-| Backend API (E) | 34 | 34 | 0 | 0 | 0 | 100 % |
-| **Total** | **64** | **40** | **0** | **1** | **23** | **100 %** |
+| Backend API (E) | 36 | 36 | 0 | 0 | 0 | 100 % |
+| **Total** | **66** | **42** | **0** | **1** | **23** | **100 %** |
 
 Bugs: Major 1 found / 1 fixed · Minor 2 found / 2 fixed · Critical 0.
