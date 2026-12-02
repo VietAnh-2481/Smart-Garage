@@ -30,10 +30,13 @@ import ProfileScreen from './src/screens/ProfileScreen';
 import AccountScreen from './src/screens/AccountScreen';
 import ParkingScreen from './src/screens/ParkingScreen';
 import MapScreen from './src/screens/MapScreen';
+import RequestsScreen from './src/screens/RequestsScreen';
 import { tr } from './src/i18n';
 import Logo from './src/components/Logo';
 import { UserAvatar } from './src/components/Avatar';
 import { RequestToast } from './src/components/ControlRequests';
+import AlertCenter from './src/components/AlertCenter';
+import { onPushOpen } from './src/services/push';
 import { BellIcon, GearIcon, HomeIcon, ParkingIcon, PinIcon, ScanQrIcon, UserIcon } from './src/components/Icons';
 
 // Bản web: Alert.alert của react-native-web không hiển thị gì -> dùng hộp thoại của trình duyệt
@@ -62,6 +65,7 @@ const TABS = [
   { key: 'map', label: tr('Bản đồ & địa chỉ'), Screen: MapScreen },
   { key: 'profile', label: tr('Hồ sơ'), Screen: ProfileScreen },
   { key: 'account', label: tr('Tài khoản của tôi'), Screen: AccountScreen },
+  { key: 'requests', label: tr('Xử lý yêu cầu'), Screen: RequestsScreen, admin: true },
   { key: 'notifications', label: tr('Thông báo'), Screen: NotificationsScreen },
   { key: 'settings', label: tr('Cài đặt'), Screen: SettingsScreen },
   { key: 'about', label: tr('Giới thiệu & liên hệ'), Screen: AboutScreen },
@@ -105,7 +109,7 @@ const NAV_GROUPS = [
   { title: null, keys: ['overview'] },
   { title: tr('Điều khiển'), keys: ['control', 'light', 'security'] },
   { title: tr('Ra vào'), keys: ['parking', 'booking', 'cards', 'history', 'map'] },
-  { title: tr('Tài khoản'), keys: ['profile', 'notifications', 'settings', 'about'] },
+  { title: tr('Tài khoản'), keys: ['profile', 'requests', 'notifications', 'settings', 'about'] }, // requests: chỉ admin
 ];
 const WIDE = 900;         // từ 900px trở lên: thanh bên cố định bên trái
 const DRAWER_W = 290;     // độ rộng menu trượt trên điện thoại
@@ -195,6 +199,11 @@ function Shell({ device, onModeChange }) {
   const backRef = useRef(back);
   backRef.current = back;
 
+  // Bấm vào thông báo đẩy trên điện thoại -> mở đúng trang (vd. Gửi xe & thanh toán)
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => onPushOpen((target) => { if (TABS.some((t) => t.key === target)) goRef.current(target); }), []);
+
   useEffect(() => {
     if (!isWeb) return undefined;
     // Nút Back / cử chỉ vuốt CỦA TRÌNH DUYỆT (trình duyệt đã tự làm hiệu ứng) -> chỉ lùi 1 trang
@@ -257,12 +266,14 @@ function Shell({ device, onModeChange }) {
   const badgeOf = (key) => {
     if (key === 'notifications') return device.unreadNotifs || 0;
     if (device.user?.role !== 'admin') return 0;
-    if (key === 'settings') return (device.pendingCount || 0) + (device.pendingResets || 0);
-    if (key === 'cards') return device.pendingCards || 0;
-    if (key === 'overview') return device.pendingControls || 0; // lệnh điều khiển chờ duyệt
+    if (key === 'requests') { // mọi yêu cầu người dùng gửi lên admin
+      const m = device.pendingMore || {};
+      return (device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
+        + (m.late || 0) + (m.refunds || 0) + (m.deposits || 0);
+    }
     return 0;
   };
-  const totalBadge = badgeOf('settings') + badgeOf('cards') + badgeOf('notifications') + badgeOf('overview');
+  const totalBadge = badgeOf('requests') + badgeOf('notifications');
   const online = device.deviceOnline && device.brokerOnline;
 
   const menu = <NavMenu device={device} tab={tab} onSelect={go} badgeOf={badgeOf} online={online} />;
@@ -376,6 +387,8 @@ function Shell({ device, onModeChange }) {
 
       {/* Người dùng bấm điều khiển -> báo "đã gửi yêu cầu, chờ admin duyệt" */}
       {device.mode === 'backend' ? <RequestToast device={device} /> : null}
+      {/* Cửa sổ cảnh báo đỏ: cảnh báo trộm (xe chưa trả tiền rời bãi), báo động an ninh */}
+      {device.mode === 'backend' && device.user ? <AlertCenter device={device} go={go} /> : null}
 
       {/* Bảng thông báo xem nhanh (mở từ chuông) */}
       {bellOpen ? <BellPanel device={device} go={go} onClose={() => setBellOpen(false)} top={wide ? 62 : 64} /> : null}
@@ -570,7 +583,7 @@ function NavMenu({ device, tab, onSelect, badgeOf, online }) {
                 <Text style={s.groupTitle}>{g.title}</Text>
               </View>
             ) : null}
-            {g.keys.map((key) => {
+            {g.keys.filter((key) => !TABS.find((x) => x.key === key)?.admin || device.user?.role === 'admin').map((key) => {
               const t = TABS.find((x) => x.key === key);
               const active = key === tab;
               const badge = badgeOf(key);

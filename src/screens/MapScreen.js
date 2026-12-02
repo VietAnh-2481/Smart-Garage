@@ -12,6 +12,7 @@ import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View, useWin
 import { Button, Card, FadeIn, HoverLift, Hint } from '../components/ui';
 import { ADMIN } from '../components/AdminContact';
 import { PinIcon } from '../components/Icons';
+import AmenityIcon, { AMENITY_TINT, amenitySvg } from '../components/AmenityIcon';
 import GarageMap from '../components/GarageMap';
 import Joystick from '../components/Joystick';
 import { colors } from '../theme';
@@ -21,15 +22,15 @@ const DEFAULT_CENTER = { lat: 16.0335, lng: 108.2235 }; // Đà Nẵng (dùng kh
 
 // Tiện ích quanh bãi xe
 const AMENITIES = [
-  { key: 'market', icon: '🛒', label: 'Siêu thị', q: 'siêu thị' },
-  { key: 'cafe', icon: '☕', label: 'Cà phê', q: 'quán cà phê' },
-  { key: 'food', icon: '🍜', label: 'Quán ăn', q: 'quán ăn' },
-  { key: 'gas', icon: '⛽', label: 'Cây xăng', q: 'cây xăng' },
-  { key: 'wash', icon: '🚿', label: 'Rửa xe', q: 'rửa xe' },
-  { key: 'repair', icon: '🔧', label: 'Sửa xe', q: 'sửa xe' },
-  { key: 'ev', icon: '⚡', label: 'Trạm sạc', q: 'trạm sạc xe điện' },
-  { key: 'atm', icon: '🏧', label: 'ATM', q: 'ATM' },
-  { key: 'pharmacy', icon: '💊', label: 'Nhà thuốc', q: 'nhà thuốc' },
+  { key: 'market', label: 'Siêu thị', q: 'siêu thị' },
+  { key: 'cafe', label: 'Cà phê', q: 'quán cà phê' },
+  { key: 'food', label: 'Quán ăn', q: 'quán ăn' },
+  { key: 'gas', label: 'Cây xăng', q: 'cây xăng' },
+  { key: 'wash', label: 'Rửa xe', q: 'rửa xe' },
+  { key: 'repair', label: 'Sửa xe', q: 'sửa xe' },
+  { key: 'ev', label: 'Trạm sạc', q: 'trạm sạc xe điện' },
+  { key: 'atm', label: 'ATM', q: 'ATM' },
+  { key: 'pharmacy', label: 'Nhà thuốc', q: 'nhà thuốc' },
 ];
 
 // Phương tiện: route = loại tìm đường của máy chủ, g = travelmode của Google Maps (dẫn đường ngoài)
@@ -240,14 +241,14 @@ export default function MapScreen({ device }) {
     if (amen?.key === a.key) { setAmen(null); send({ type: 'places', list: [] }); return; }
     setAmen(a);
     const cached = nearby[a.key]?.items;
-    if (cached) { send({ type: 'places', list: cached.map((x) => ({ lat: x.lat, lng: x.lng, label: x.name, icon: a.icon })), fit: true }); return; }
+    if (cached) { send({ type: 'places', list: cached.map((x) => ({ lat: x.lat, lng: x.lng, label: x.name, icon: amenitySvg(a.key) })), fit: true }); return; }
     if (!device.api) return;
     setNearby((o) => ({ ...o, [a.key]: { loading: true } }));
     device.api('/settings/nearby?cat=' + a.key)
       .then((r) => {
         const items = r.data || [];
         setNearby((o) => ({ ...o, [a.key]: { items } }));
-        send({ type: 'places', list: items.map((x) => ({ lat: x.lat, lng: x.lng, label: x.name, icon: a.icon })), fit: true });
+        send({ type: 'places', list: items.map((x) => ({ lat: x.lat, lng: x.lng, label: x.name, icon: amenitySvg(a.key) })), fit: true });
       })
       .catch((e) => setNearby((o) => ({ ...o, [a.key]: { err: e.message } })));
   };
@@ -451,7 +452,9 @@ export default function MapScreen({ device }) {
             return (
               <HoverLift key={a.key} lift={4} style={[st.amen, on && st.amenOn]}>
                 <Pressable onPress={() => openAmenity(a)} style={{ alignItems: 'center' }}>
-                  <View style={[st.amenIcon, on && { backgroundColor: 'rgba(255,255,255,0.16)' }]}><Text style={{ fontSize: 22 }}>{a.icon}</Text></View>
+                  <View style={[st.amenIcon, { backgroundColor: AMENITY_TINT[a.key] + '1F' }, on && { backgroundColor: 'rgba(255,255,255,0.16)' }]}>
+                    <AmenityIcon name={a.key} size={22} color={on ? '#FFFFFF' : undefined} />
+                  </View>
                   <Text style={[st.amenText, on && { color: '#FFFFFF' }]} numberOfLines={1}>{a.label}</Text>
                 </Pressable>
               </HoverLift>
@@ -543,7 +546,10 @@ function NearbyList({ a, data, onRoute, onShow, onGoogle, onBack }) {
   return (
     <View style={st.nearBox}>
       <View style={st.nearHead}>
-        <Text style={st.nearTitle}>{a.icon} {a.label} quanh bãi xe</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
+          <AmenityIcon name={a.key} size={18} />
+          <Text style={st.nearTitle}>{a.label} quanh bãi xe</Text>
+        </View>
         <Pressable onPress={onBack} hitSlop={8}><Text style={st.nearBack}>Đóng</Text></Pressable>
       </View>
       {data?.loading ? <Text style={st.helper}>Đang tìm {a.label.toLowerCase()} gần đây...</Text> : null}

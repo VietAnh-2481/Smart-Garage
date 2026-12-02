@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { Button, Card, DayGroups, Hint, Row, Tag, styles } from '../components/ui';
 import { colors } from '../theme';
+import { RefreshButton } from '../components/Icons';
 
 const STATUS_TEXT = { pending: 'CHỜ DUYỆT', active: 'HỢP LỆ', disabled: 'ĐÃ KHOÁ' };
 const RESULT = {
@@ -176,7 +177,7 @@ function CardsCloud({ device }) {
 
 function AccessLog({ access, admin, onRefresh }) {
   return (
-    <Card square collapsible title="Lịch sử ra vào" right={<Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>}>
+    <Card square collapsible title="Lịch sử ra vào" right={<RefreshButton onPress={onRefresh} color={colors.cyan} label="Tải lại" />}>
       {access.length === 0 ? (
         <Hint>Chưa có lượt ra vào.</Hint>
       ) : (
@@ -239,10 +240,10 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
 
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
         <Text style={styles.rowLabel}>Thẻ lạ vừa quét (24 giờ)</Text>
-        <Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>
+        <RefreshButton onPress={onRefresh} color={colors.cyan} label="Tải lại" />
       </View>
       {unknown.length === 0 ? (
-        <Hint style={{ marginVertical: 8 }}>Chưa có thẻ nào. Quẹt thẻ rồi bấm "Tải lại".</Hint>
+        <Hint style={{ marginVertical: 8 }}>Chưa có thẻ nào. Quẹt thẻ rồi bấm nút làm mới.</Hint>
       ) : (
         unknown.map((u) => (
           <Row key={u.uid} label={u.uid} sub={`Quét ${u.scans} lần · gần nhất ${u.lastSeen}`}

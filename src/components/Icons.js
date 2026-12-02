@@ -4,18 +4,20 @@
 //   PinIcon (ghim vị trí bản đồ) · UserIcon (người đại diện kiểu Facebook) · WalletIcon (ví — thanh toán)
 // =====================================================================
 import React from 'react';
-import { Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { colors } from '../theme';
 
-export function HomeIcon({ size = 22, color = '#fff' }) {
+export function HomeIcon({ size = 22, color = '#fff', hole = 'rgba(0,0,0,0.55)' }) {
   const w = size, roof = size * 0.5;
   return (
     <View style={{ width: w, height: size, alignItems: 'center' }}>
       {/* mái: tam giác vẽ bằng viền */}
       <View style={{ width: 0, height: 0, borderLeftWidth: w / 2, borderRightWidth: w / 2, borderBottomWidth: roof * 0.9,
         borderLeftColor: 'transparent', borderRightColor: 'transparent', borderBottomColor: color }} />
-      {/* thân nhà + cửa */}
+      {/* thân nhà + cửa (hole = màu nền phía sau -> cửa trông như khoét rỗng) */}
       <View style={{ width: w * 0.72, height: size * 0.5, backgroundColor: color, borderBottomLeftRadius: 2, borderBottomRightRadius: 2, alignItems: 'center', justifyContent: 'flex-end' }}>
-        <View style={{ width: w * 0.22, height: size * 0.3, backgroundColor: 'rgba(0,0,0,0.55)', borderTopLeftRadius: 2, borderTopRightRadius: 2 }} />
+        <View style={{ width: w * 0.22, height: size * 0.3, backgroundColor: hole, borderTopLeftRadius: 2, borderTopRightRadius: 2 }} />
       </View>
     </View>
   );
@@ -168,5 +170,26 @@ export function GearIcon({ size = 22, color = '#fff' }) {
       <Path d={d} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
       <Circle cx={cx} cy={cy} r={3.2} fill="none" stroke={color} strokeWidth={2} />
     </Svg>
+  );
+}
+
+// Mũi tên xoay tròn "làm mới" (vẽ bằng SVG, nét theo bộ Lucide — giấy phép ISC)
+export function RefreshIcon({ size = 18, color = '#fff', strokeWidth = 2.2 }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+      <Path d="M21 3v5h-5" />
+    </Svg>
+  );
+}
+
+// Nút làm mới dùng chung: icon xoay tròn trong ô bo tròn; đang tải -> vòng quay
+export function RefreshButton({ onPress, loading = false, color = colors.accent, size = 18, label = 'Làm mới', style }) {
+  return (
+    <Pressable onPress={onPress} disabled={loading} hitSlop={8} accessibilityRole="button" accessibilityLabel={label}
+      style={({ pressed, hovered }) => [{ width: size + 14, height: size + 14, borderRadius: (size + 14) / 2, alignItems: 'center', justifyContent: 'center' },
+        (pressed || hovered) && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.7 }, style]}>
+      {loading ? <ActivityIndicator size="small" color={color} /> : <RefreshIcon size={size} color={color} />}
+    </Pressable>
   );
 }
