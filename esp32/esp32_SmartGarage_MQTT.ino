@@ -133,6 +133,8 @@ String trangThaiCua();
 String hoiBackendQuetThe(const String& uid);   // hoi may chu: the nay vao/ra co duoc mo cong khong
 String docChuoiJson(const String& body, const char* khoa);
 void hienThongBaoCong(const String& dong1, const String& dong2, bool canhBao);
+void hienManHinhThanhToan(const String& qr, const String& soTien, const String& ma, const String& tieuDe);
+void veManHinhThanhToan();
 bool choCoXe[SO_CHO_DO] = { false, false };   // trang thai tung cho (da chong nhieu)
 time_t choXeVaoLuc[SO_CHO_DO] = { 0, 0 };     // gio Internet khi xe vao tung cho
 unsigned long choLucXeVao[SO_CHO_DO] = { 0, 0 };
@@ -271,6 +273,7 @@ const char* MA_GARA  = "N7-ST23A";      // dong 2: ma nha xe / vi tri dat thiet 
 //               3 = bao dong (uid), 4 = da ket noi Wi-Fi (ten mang|IP),
 //               5 = thong bao cong "dong1|dong2" (moi do vao P1, tam biet...),
 //               6 = thong bao cong CANH BAO (chua thanh toan, do sai cho, the bi khoa...)
+//               7 = MA QR THANH TOAN (VietQR) khi quet ra ma chua tra phi
 int loaiManHinhThe = 0;
 String noiDungManHinhThe = "";
 unsigned long hetManHinhThe = 0;
@@ -493,11 +496,20 @@ String tinhMaCong(long khung) {
   return String(s);
 }
 
+// Ma QR thanh toan (VietQR ~125 ky tu): toi da version 7 = 45x45 o
+const int QR_TT_TOI_DA = 45;
+uint8_t oQRTT[QR_TT_TOI_DA * QR_TT_TOI_DA];
+int kichThuocQRTT = 0;
+bool dangTaoQRTT = false;   // true: luuOQR ghi vao bo dem thanh toan
+
 void luuOQR(esp_qrcode_handle_t qr) {   // goi lai tu esp_qrcode_generate
   int n = esp_qrcode_get_size(qr);
-  if (n > QR_TOI_DA) { kichThuocQR = 0; return; }
-  kichThuocQR = n;
-  for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) oQR[y * n + x] = esp_qrcode_get_module(qr, x, y) ? 1 : 0;
+  uint8_t* buf = dangTaoQRTT ? oQRTT : oQR;
+  int toiDa = dangTaoQRTT ? QR_TT_TOI_DA : QR_TOI_DA;
+  int& kt = dangTaoQRTT ? kichThuocQRTT : kichThuocQR;
+  if (n > toiDa) { kt = 0; return; }
+  kt = n;
+  for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) buf[y * n + x] = esp_qrcode_get_module(qr, x, y) ? 1 : 0;
 }
 
 bool coMaCong() {   // can gio Internet + khoa thiet bi + dia chi may chu
@@ -545,6 +557,60 @@ void veManHinhQR() {
   oled.drawStr(xc, 63, "hoac nhap ma");
 }
 
+// ---------------------------------------------------------------------
+// MA QR THANH TOAN O CONG
+//   Quet the / QR ra ma chua tra phi -> may chu gui chuoi VietQR (so tien + noi dung chuyen khoan).
+//   Mo app ngan hang quet ma tren OLED -> chuyen xong, ngan hang bao ve may chu -> cong tu mo
+//   va OLED hien "THANH CONG". Ma hien toi da 3 phut.
+// ---------------------------------------------------------------------
+String ttSoTien = "", ttMa = "", ttTieuDe = "";
+const unsigned long THOI_GIAN_MA_TT = 180000;
+
+void hienManHinhThanhToan(const String& qr, const String& soTien, const String& ma, const String& tieuDe) {
+  dangTaoQRTT = true;
+  esp_qrcode_config_t cfg = { luuOQR, 7, ESP_QRCODE_ECC_LOW };
+  if (esp_qrcode_generate(&cfg, qr.c_str()) != ESP_OK) kichThuocQRTT = 0;
+  dangTaoQRTT = false;
+  Serial.printf("[CONG] Ma QR thanh toan %s %s: %dx%d o\n", soTien.c_str(), ma.c_str(), kichThuocQRTT, kichThuocQRTT);
+  if (kichThuocQRTT == 0) {   // khong tao duoc ma -> bao bang chu
+    hienThongBaoCong("PHI " + soTien, "Thanh toan tren app - " + ma, true);
+    return;
+  }
+  ttSoTien = soTien; ttMa = ma; ttTieuDe = tieuDe.length() ? tieuDe : String("QUET DE TRA");
+  hienManHinhThe(7, ma, THOI_GIAN_MA_TT);
+  canGuiTrangThaiNgay = true;
+}
+
+void veManHinhThanhToan() {
+  int n = kichThuocQRTT;
+  // Phong to 1,5 lan (o 1-2 px xen ke) neu vua chieu cao 64 px -> de quet hon
+  bool to = (n * 3) / 2 + 6 <= 64;
+  auto viTri = [&](int i) { return to ? (i * 3) / 2 : i; };
+  int le = 3;                                    // le trang quanh ma
+  int canh = viTri(n) + le * 2;
+  int x0 = 0, y0 = (64 - canh) / 2;
+  oled.drawBox(x0, y0, canh, canh);              // nen trang
+  oled.setDrawColor(0);
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+      if (oQRTT[y * n + x])
+        oled.drawBox(x0 + le + viTri(x), y0 + le + viTri(y), viTri(x + 1) - viTri(x), viTri(y + 1) - viTri(y));
+  oled.setDrawColor(1);
+  int xc = canh + 3, wc = 128 - xc;
+  oled.setFont(u8g2_font_helvB08_tr);
+  oled.drawStr(xc, 9, ttTieuDe.c_str());
+  oled.setFont(u8g2_font_helvB10_tr);
+  if (oled.getStrWidth(ttSoTien.c_str()) > wc) oled.setFont(u8g2_font_helvB08_tr);
+  oled.drawStr(xc, 24, ttSoTien.c_str());
+  oled.setFont(u8g2_font_5x7_tr);
+  oled.drawStr(xc, 34, "Noi dung CK:");
+  oled.setFont(u8g2_font_6x10_tf);
+  oled.drawStr(xc, 45, ttMa.c_str());
+  oled.setFont(u8g2_font_5x7_tr);
+  oled.drawStr(xc, 55, "Tra xong ->");
+  oled.drawStr(xc, 63, "cong tu mo");
+}
+
 // Huong dan cai Wi-Fi (khi ESP32 dang phat "SmartGarage-Setup")
 void veCaiDatWiFi() {
   veTieuDe();
@@ -577,6 +643,7 @@ void capNhatOLED() {
   lanVe = millis();
   oled.clearBuffer();
   if (dangCaiDatWiFi) veCaiDatWiFi();
+  else if ((long)(hetManHinhThe - millis()) > 0 && loaiManHinhThe == 7) veManHinhThanhToan();
   else if ((long)(hetManHinhThe - millis()) > 0) veManHinhThe();
   else if (coMaCong() && !dangBaoDong && (millis() / 1000) % 20 >= 8) veManHinhQR();
   else veManHinhChinh();
@@ -682,6 +749,12 @@ bool xuLyLenhDieuKhien(const String& body) {
   if (body.indexOf("\"ringMode\":\"AUTO\"") >= 0) cheDoVongLED = "AUTO";
   else if (body.indexOf("\"ringMode\":\"ON\"") >= 0) { cheDoVongLED = "ON"; denSuKienLuc = millis(); }
   else if (body.indexOf("\"ringMode\":\"OFF\"") >= 0) cheDoVongLED = "OFF";
+  // May chu gui ma QR thanh toan: {"payQr":"000201...","payAmt":"10.000d","payCode":"SGABC234","payTitle":"QUET DE TRA"}
+  String qrTT = docChuoiJson(body, "payQr");
+  if (qrTT.length()) {
+    hienManHinhThanhToan(qrTT, docChuoiJson(body, "payAmt"), docChuoiJson(body, "payCode"), docChuoiJson(body, "payTitle"));
+    batDauTiengBip(false);
+  }
   // May chu gui thong bao hien len OLED o cong: {"notice":"DONG 1|dong 2","noticeAlert":true}
   String tb = docChuoiJson(body, "notice");
   if (tb.length()) {
@@ -1014,7 +1087,9 @@ void xuLyTheNFC() {
         String d1 = docChuoiJson(kq, "l1"), d2 = docChuoiJson(kq, "l2");
         if (hanhDong == "deny") {
           batDauTiengBip(false);
-          hienThongBaoCong(d1, d2, true);
+          String qrTT = docChuoiJson(kq, "qr");
+          if (qrTT.length()) hienManHinhThanhToan(qrTT, docChuoiJson(kq, "amt"), docChuoiJson(kq, "code"), "QUET DE TRA");
+          else hienThongBaoCong(d1, d2, true);
           thongBaoThe = d1;
         } else {
           moCua(ten);
