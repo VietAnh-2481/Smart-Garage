@@ -9,7 +9,7 @@
 //   DayGroups: nhật ký gom theo NGÀY (Hôm nay / Hôm qua / Thứ Hai 30/11), bấm tiêu đề để mở / thu gọn
 // =====================================================================
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, LayoutAnimation, Platform, Pressable, StyleSheet, Switch, Text, UIManager, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, LayoutAnimation, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, UIManager, View } from 'react-native';
 import { colors, radius } from '../theme';
 import { tr } from '../i18n';
 
@@ -200,8 +200,10 @@ function dayLabel(key) {
 
 //   items đã sắp mới nhất trước; getTs(item) -> thời gian; render(item, i, shown) -> 1 dòng
 //   alertOf(item) (tuỳ chọn) -> true nếu là sự kiện cần chú ý (đếm và tô đỏ trên tiêu đề ngày)
+//   Bấm nhãn đỏ "N cảnh báo" -> bật cửa sổ chỉ liệt kê đúng các cảnh báo của ngày đó
 export function DayGroups({ items, getTs = (x) => x.ts, render, initial = 5, alertOf, emptyText }) {
   const [open, setOpen] = useState({});
+  const [pop, setPop] = useState(null); // { key, items } nhóm cảnh báo đang mở trong cửa sổ
   const groups = [];
   for (const it of items || []) {
     const k = dayOf(getTs(it));
@@ -223,7 +225,13 @@ export function DayGroups({ items, getTs = (x) => x.ts, render, initial = 5, ale
             <Pressable onPress={() => toggle(g.key, isOpen)} style={({ hovered }) => [styles.dayHead, hovered && { backgroundColor: colors.hover }]}>
               <Text style={styles.dayChev}>{isOpen ? '▾' : '▸'}</Text>{/* mục con: mũi tên nhỏ */}
               <Text style={styles.dayTitle}>{dayLabel(g.key)}</Text>
-              {alerts ? <View style={[styles.dayCount, { backgroundColor: colors.redSoft }]}><Text style={[styles.dayCountText, { color: colors.red }]}>{alerts} cảnh báo</Text></View> : null}
+              {alerts ? (
+                <Pressable onPress={() => setPop({ key: g.key, items: g.items.filter(alertOf) })} hitSlop={6}
+                  accessibilityLabel={`Xem ${alerts} cảnh báo ${dayLabel(g.key)}`}
+                  style={({ hovered, pressed }) => [styles.dayCount, styles.alertPill, (hovered || pressed) && { backgroundColor: colors.red }]}>
+                  {({ hovered, pressed }) => <Text style={[styles.dayCountText, { color: hovered || pressed ? '#FFFFFF' : colors.red }]}>{alerts} cảnh báo ›</Text>}
+                </Pressable>
+              ) : null}
               <View style={styles.dayCount}><Text style={styles.dayCountText}>{g.items.length}</Text></View>
             </Pressable>
             {isOpen ? (
@@ -234,6 +242,26 @@ export function DayGroups({ items, getTs = (x) => x.ts, render, initial = 5, ale
           </View>
         );
       })}
+      {pop ? (
+        <Modal transparent visible animationType="fade" onRequestClose={() => setPop(null)}>
+          <Pressable style={styles.popBackdrop} onPress={() => setPop(null)}>
+            <Pressable style={styles.popBox} onPress={() => {}}>
+              <View style={styles.popHead}>
+                <View style={styles.popIcon}><Text style={styles.popIconText}>!</Text></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.popTitle}>{pop.items.length} cảnh báo</Text>
+                  <Text style={styles.popSub}>{dayLabel(pop.key)}</Text>
+                </View>
+                <Pressable onPress={() => setPop(null)} hitSlop={10} style={styles.popX} accessibilityLabel="Đóng"><Text style={styles.popXText}>✕</Text></Pressable>
+              </View>
+              <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ padding: 14, paddingTop: 8 }}>
+                {pop.items.map((it, i) => render(it, i, pop.items))}
+              </ScrollView>
+              <Pressable onPress={() => setPop(null)} style={styles.popBtn}><Text style={styles.popBtnText}>Đóng</Text></Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
     </View>
   );
 }
@@ -348,6 +376,18 @@ export const styles = StyleSheet.create({
   dayTitle: { flex: 1, color: colors.text, fontWeight: '800', fontSize: 14 },
   dayCount: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: colors.accentSoft },
   dayCountText: { color: colors.accent, fontWeight: '800', fontSize: 11.5 },
+  alertPill: { backgroundColor: colors.redSoft, borderWidth: 1, borderColor: colors.redLine, outlineStyle: 'none' },
+  popBackdrop: { flex: 1, backgroundColor: 'rgba(10,14,22,0.55)', alignItems: 'center', justifyContent: 'center', padding: 18 },
+  popBox: { width: '100%', maxWidth: 520, backgroundColor: colors.surface, borderRadius: 22, overflow: 'hidden', borderWidth: 2, borderColor: colors.red, cursor: 'auto' },
+  popHead: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.red, paddingHorizontal: 16, paddingVertical: 14 },
+  popIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  popIconText: { color: colors.red, fontWeight: '900', fontSize: 20 },
+  popTitle: { color: '#FFFFFF', fontWeight: '900', fontSize: 17 },
+  popSub: { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '600', marginTop: 1 },
+  popX: { width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
+  popXText: { color: '#FFFFFF', fontWeight: '900', fontSize: 14 },
+  popBtn: { margin: 14, marginTop: 4, backgroundColor: colors.red, borderRadius: 14, paddingVertical: 13, alignItems: 'center', outlineStyle: 'none' },
+  popBtnText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
   moreRow: { flexDirection: 'row', justifyContent: 'center', gap: 10, marginTop: 10 },
   moreBtn: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: colors.surface },
   moreText: { color: colors.accent, fontWeight: '800', fontSize: 13 },
