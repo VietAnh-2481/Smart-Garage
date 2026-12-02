@@ -9,11 +9,12 @@ import React, { useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 import * as Updates from 'expo-updates';
 import Constants from 'expo-constants';
+import appJson from '../../app.json';
 import { Button, Card, Hint } from './ui';
 import { colors } from '../theme';
 
-// Lấy từ app.json ("2.0.0" -> hiện "2.0"; "2.0.1" giữ nguyên)
-export const APP_VERSION = (Constants.expoConfig?.version || '2.0.0').replace(/\.0$/, '');
+// Lấy từ app.json ("2.1.0" -> hiện "2.1"; "2.1.1" giữ nguyên). Mọi chỗ hiện phiên bản đều dùng biến này.
+export const APP_VERSION = (Constants.expoConfig?.version || appJson.expo.version).replace(/\.0$/, '');
 
 function fmt(d) {
   if (!d) return '';
