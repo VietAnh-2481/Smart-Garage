@@ -419,8 +419,9 @@ Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env
 | TC-API-034 | Verify user control becomes a request (202 pending, duplicate reused), user cannot approve (403), admin reject works, decided request cannot be approved again (409), user can cancel own pending request | High | Pass |
 | TC-API-035 | Verify push token API: invalid token 400, valid token saved for the logged-in account, no token without login (401), token removed on logout | Medium | Pass |
 | TC-API-036 | Verify deposit refund: invalid refund account 400, valid account saved (holder name upper-cased), user can list own refunds, only the admin can mark a refund as paid (403 for users) | High | Pass |
+| TC-API-037 | Verify refund dispute rules: short reason 400, cannot complain about another refund (409), users cannot settle or answer (403), admin must attach a receipt to settle and evidence to answer (400) | High | Pass |
 
-Evidence: terminal output `ℹ tests 36 · ℹ pass 36 · ℹ fail 0` (take a screenshot).
+Evidence: terminal output `ℹ tests 37 · ℹ pass 37 · ℹ fail 0` (take a screenshot).
 
 ---
 
@@ -467,7 +468,7 @@ Evidence: terminal output `ℹ tests 36 · ℹ pass 36 · ℹ fail 0` (take a sc
 | End-to-End (B) | 7 | 1 | 0 | 1 | 5 | 100 % |
 | Broker (C) | 6 | 2 | 0 | 0 | 4 | 100 % |
 | Firmware (D) | 5 | 2 | 0 | 0 | 3 | 100 % |
-| Backend API (E) | 36 | 36 | 0 | 0 | 0 | 100 % |
-| **Total** | **66** | **42** | **0** | **1** | **23** | **100 %** |
+| Backend API (E) | 37 | 37 | 0 | 0 | 0 | 100 % |
+| **Total** | **67** | **43** | **0** | **1** | **23** | **100 %** |
 
 Bugs: Major 1 found / 1 fixed · Minor 2 found / 2 fixed · Critical 0.

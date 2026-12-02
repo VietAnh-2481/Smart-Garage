@@ -437,6 +437,23 @@ test('TC-API-036 deposit refund: user saves a refund account, only admin can set
   assert.strictEqual(settle.status, 403, 'người dùng không tự đánh dấu đã hoàn');
 });
 
+test('TC-API-037 refund dispute: only the owner can complain, only the admin can answer, receipt image is mandatory', async () => {
+  // Chỉ kiểm tra quyền và dữ liệu sai: KHÔNG tạo khoản cọc / hoàn thật để không làm sai thống kê doanh thu
+  const none = 2147483000;
+  const short = await call(`/reservations/refunds/${none}/dispute`, { method: 'POST', token: clientToken, body: { reason: 'ngắn' } });
+  assert.strictEqual(short.status, 400, 'khiếu nại phải có lý do rõ');
+  const notMine = await call(`/reservations/refunds/${none}/dispute`, { method: 'POST', token: clientToken, body: { reason: 'da kiem tra sao ke khong thay tien' } });
+  assert.strictEqual(notMine.status, 409, 'không khiếu nại được khoản không phải của mình');
+  for (const what of ['reply', 'redo', 'done']) {
+    const r = await call(`/reservations/refunds/${none}/${what}`, { method: 'POST', token: clientToken, body: { note: 'xin chao ban' } });
+    assert.strictEqual(r.status, 403, 'người dùng không tự xử lý khoản hoàn: ' + what);
+  }
+  const noProof = await call(`/reservations/refunds/${none}/done`, { method: 'POST', token: adminToken, body: {} });
+  assert.strictEqual(noProof.status, 400, 'admin phải kèm ảnh biên lai mới xác nhận đã hoàn');
+  const noImg = await call(`/reservations/refunds/${none}/reply`, { method: 'POST', token: adminToken, body: { note: 'da chuyen roi' } });
+  assert.strictEqual(noImg.status, 400, 'admin trả lời khiếu nại phải kèm ảnh bằng chứng');
+});
+
 test('TC-API-014 locked account loses access immediately', async () => {
   const k = await call('/auth/users/' + CLIENT.username, { method: 'PATCH', token: adminToken, body: { status: 'disabled' } });
   assert.strictEqual(k.status, 200);
