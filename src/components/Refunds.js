@@ -10,6 +10,7 @@ import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, Vi
 import QRCode from 'react-native-qrcode-svg';
 import { Card, Hint, Tag } from './ui';
 import { colors } from '../theme';
+import TransferBox from './TransferBox';
 
 const vnd = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
 const when = (t) => (t ? new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '');
@@ -156,27 +157,15 @@ export function AdminRefunds({ device }) {
       {pending.length === 0 ? <Hint>Không có khoản nào cần hoàn.</Hint> : null}
       {pending.map((f) => (
         <View key={f.id} style={st.adminItem}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, justifyContent: narrow ? 'center' : 'flex-start' }}>
-            {f.qr ? (
-              <View style={[st.qr, narrow && { alignSelf: 'center' }]}><QRCode value={f.qr} size={narrow ? 196 : 140} quietZone={10} color="#0E1A2E" backgroundColor="#FFFFFF" /></View>
-            ) : (
-              <View style={[st.qr, st.noQr, narrow && { alignSelf: 'center' }]}><Text style={st.noQrText}>Người dùng chưa nhập tài khoản nhận hoàn</Text></View>
-            )}
-            <View style={{ flex: 1, minWidth: 200, gap: 3 }}>
-              <Text style={[st.kicker, narrow && { textAlign: 'center' }]}>CẦN HOÀN TRẢ</Text>
-              <Text style={[st.amountBig, narrow && { textAlign: 'center' }]}>{vnd(f.amount)}</Text>
-              <Text style={st.sub}>{f.fullName || f.username} <Text style={{ color: colors.faint }}>@{f.username}</Text></Text>
-              <Text style={st.sub}>{f.reason} · {when(f.createdAt)}</Text>
-              {f.account ? (
-                <>
-                  <Text style={st.accValue}>{f.bank} · {f.account}</Text>
-                  <Text style={st.sub}>{f.accountName}</Text>
-                  <Text style={st.sub}>Nội dung: <Text style={{ fontWeight: '800', color: colors.text }} onPress={() => copy(f.content)}>{f.content}</Text></Text>
-                  <Text style={[st.sub, { marginTop: 4 }]}>Mở app ngân hàng quét mã để chuyển đúng số tiền vào tài khoản người dùng, rồi bấm "Đã chuyển hoàn".</Text>
-                </>
-              ) : null}
-            </View>
-          </View>
+          <Text style={st.sub}>Hoàn cho <Text style={{ fontWeight: '800', color: colors.text }}>{f.fullName || f.username}</Text> <Text style={{ color: colors.faint }}>@{f.username}</Text> · {f.reason} · {when(f.createdAt)}</Text>
+          <TransferBox qr={f.qr} amount={f.amount} kicker="CẦN HOÀN TRẢ" kickerColor={colors.green}
+            bank={f.bank} accountNo={f.account} accountName={f.accountName} content={f.content}
+            empty={f.account ? null : 'Người dùng chưa nhập tài khoản nhận hoàn — chờ họ nhập ở trang Bãi đỗ & đặt chỗ'}
+            steps={f.account ? [
+              'Mở app ngân hàng của bãi xe → chọn Quét QR (mã này chuyển tới tài khoản của NGƯỜI DÙNG).',
+              `Kiểm tra người thụ hưởng là ${f.accountName}, đúng số tiền ${vnd(f.amount)}, nội dung ${f.content}.`,
+              'Chuyển xong bấm "Đã chuyển hoàn" — người dùng nhận thông báo ngay.',
+            ] : []} />
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
             {busy === f.id ? <ActivityIndicator color={colors.accent} /> : (
               <>

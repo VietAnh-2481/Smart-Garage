@@ -16,6 +16,7 @@ import { describeAt, describeLeft } from '../components/WheelPicker';
 import SlotTimePicker from '../components/SlotTimePicker';
 import { pickPhoto } from '../components/Avatar';
 import { AdminRefunds, MyRefunds } from '../components/Refunds';
+import TransferBox from '../components/TransferBox';
 import { Image } from 'react-native';
 import { colors } from '../theme';
 
@@ -387,24 +388,25 @@ function DepositBox({ r, pay, admin, onConfirm }) {
   const left = Math.max(0, new Date(r.deposit.dueAt).getTime() - now);
   const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
   const remain = r.deposit.amount - r.deposit.paid;
-  const narrow = useWindowDimensions().width < 760; // điện thoại: QR + số tiền canh giữa (giống khung chuyển tiền gửi xe)
+  const content = r.deposit.content || r.deposit.code;
   return (
-    <View style={[st.depBox, narrow && { justifyContent: 'center' }]}>
-      {r.deposit.qr ? <View style={[st.depQr, narrow && { alignSelf: 'center' }]}><QRCode value={r.deposit.qr} size={narrow ? 196 : 150} quietZone={10} color="#0E1A2E" backgroundColor="#FFFFFF" /></View> : null}
-      <View style={{ flex: 1, minWidth: 180, gap: 4 }}>
-        <Text style={[st.depKicker, narrow && { textAlign: 'center' }]}>CẦN ĐẶT CỌC</Text>
-        <Text style={[st.depAmount, narrow && { textAlign: 'center' }]}>{vnd(remain)}</Text>
-        <Text style={st.depLine}>Nội dung CK: <Text style={{ fontWeight: '900', color: colors.accent }}>{r.deposit.content || r.deposit.code}</Text></Text>
-        {pay ? <Text style={st.depLine}>{pay.bankLabel} · {pay.accountName} · {pay.accountNo}</Text> : null}
+    <TransferBox qr={r.deposit.qr} amount={remain} kicker="CẦN ĐẶT CỌC"
+      bank={pay?.bankLabel} accountNo={pay?.accountNo} accountName={pay?.accountName} content={content}
+      extra={(
         <Text style={[st.depLine, { color: left < 5 * 60000 ? colors.red : colors.orange, fontWeight: '800' }]}>
           {left > 0 ? `Còn ${mm}:${String(ss).padStart(2, '0')} để đặt cọc` : 'Đã quá hạn — lượt đặt sẽ bị huỷ'}
         </Text>
-        <Text style={[st.depLine, { color: colors.faint }]}>{pay?.autoConfirm ? 'Chuyển xong hệ thống tự xác nhận.' : 'Chuyển xong quản trị viên xác nhận.'}</Text>
-        {admin ? (
-          <Pressable onPress={onConfirm} style={st.depBtn}><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Xác nhận đã nhận cọc</Text></Pressable>
-        ) : null}
-      </View>
-    </View>
+      )}
+      steps={[
+        'Mở app ngân hàng hoặc MoMo → chọn Quét QR. Đang dùng chính điện thoại này: chụp màn hình rồi chọn ảnh QR trong app ngân hàng.',
+        `Kiểm tra đúng người thụ hưởng ${pay?.accountName || ''}, số tiền ${vnd(remain)}; giữ nguyên nội dung ${content}.`,
+        pay?.autoConfirm ? 'Chuyển xong, ngân hàng báo về là hệ thống tự xác nhận — lượt chuyển sang "ĐANG GIỮ", chỗ được giữ cho bạn.' : 'Chuyển xong, quản trị viên xác nhận là chỗ được giữ cho bạn.',
+        'Tiền cọc được trừ vào phí gửi xe khi xe tới. Huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.',
+      ]}>
+      {admin ? (
+        <Pressable onPress={onConfirm} style={st.depBtn}><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Xác nhận đã nhận cọc</Text></Pressable>
+      ) : null}
+    </TransferBox>
   );
 }
 

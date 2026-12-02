@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
+import TransferBox from '../components/TransferBox';
 import { Button, Card, FadeIn, Hint, ShowMore, Toggle, isAdmin } from '../components/ui';
 import { colors } from '../theme';
 
@@ -254,26 +255,16 @@ function Ticket({ s, payment, pricing, device, onChange }) {
       </View>
 
       {s.due > 0 ? (
-        <View style={[st.payBox, narrow && { justifyContent: 'center' }]}>
-          <View style={[st.qrWrap, narrow && { alignSelf: 'center' }]}>
-            <QRCode value={s.qr} size={196} backgroundColor="#FFFFFF" color="#0E1A2E" quietZone={10} />
-          </View>
-          <View style={{ flex: 1, minWidth: 220, gap: 8 }}>
-            {/* điện thoại (QR nằm trên): chữ "Cần thanh toán" + số tiền canh giữa, phần còn lại giữ nguyên */}
-            <Text style={[st.payKicker, narrow && { textAlign: 'center' }]}>CẦN THANH TOÁN</Text>
-            <Text style={[st.payAmount, narrow && { textAlign: 'center' }]}>{vnd(s.due)}</Text>
-            <PayRow label="Nội dung CK" value={s.content || s.code} strong onCopy={() => copy(s.content || s.code)} />
-            <PayRow label="Nhận tiền" value={`${payment.bankLabel} · ${payment.accountName}`} />
-            <PayRow label="Số TK" value={payment.accountNo} onCopy={() => copy(payment.accountNo)} />
-            <Text style={st.steps}>
-              1. Mở app ngân hàng hoặc MoMo → Quét QR (đang dùng điện thoại này: chụp màn hình rồi chọn ảnh QR).{'\n'}
-              2. Giữ nguyên số tiền và nội dung <Text style={{ fontWeight: '900', color: colors.text }}>{s.content || s.code}</Text>.{'\n'}
-              3. {payment.autoConfirm ? 'Ngân hàng báo về là hệ thống tự xác nhận — nếu bạn đang ở cổng, cổng tự mở.' : 'Bấm "Tôi đã chuyển khoản" — quản trị viên xác nhận là cổng mở.'}
-            </Text>
-            {s.claimedAt || claimMsg ? <Text style={[st.claimed]}>{claimMsg || `Đã báo chuyển khoản lúc ${hhmm(s.claimedAt)} — chờ xác nhận`}</Text>
-              : <Button title="Tôi đã chuyển khoản" variant="primary" onPress={claim} />}
-          </View>
-        </View>
+        <TransferBox qr={s.qr} amount={s.due} kicker="CẦN THANH TOÁN"
+          bank={payment.bankLabel} accountNo={payment.accountNo} accountName={payment.accountName} content={s.content || s.code}
+          steps={[
+            'Mở app ngân hàng hoặc MoMo → chọn Quét QR. Đang dùng chính điện thoại này: chụp màn hình rồi chọn ảnh QR trong app ngân hàng.',
+            `Kiểm tra đúng người thụ hưởng ${payment.accountName}, số tiền ${vnd(s.due)}; giữ nguyên nội dung ${s.content || s.code}.`,
+            payment.autoConfirm ? 'Chuyển xong, ngân hàng báo về là hệ thống tự xác nhận — nếu bạn đang ở cổng, cổng tự mở.' : 'Chuyển xong bấm "Tôi đã chuyển khoản" — quản trị viên xác nhận là cổng mở.',
+          ]}>
+          {s.claimedAt || claimMsg ? <Text style={[st.claimed]}>{claimMsg || `Đã báo chuyển khoản lúc ${hhmm(s.claimedAt)} — chờ xác nhận`}</Text>
+            : <Button title="Tôi đã chuyển khoản" variant="primary" onPress={claim} />}
+        </TransferBox>
       ) : paidOk ? (
         <View style={[st.note, { backgroundColor: colors.greenSoft }]}>
           <Text style={[st.noteText, { color: colors.green }]}>Đã thanh toán {vnd(s.paid)} — quẹt thẻ hoặc quét QR ở cổng để ra trước {hhmm(graceEnd)}.</Text>
