@@ -126,6 +126,8 @@ const CODE_RE = /SG[A-HJ-NP-Z2-9]{6}/;
 async function notice(userId, level, title, body, target = 'booking') {
   await query('INSERT INTO notices (user_id, level, title, body, target) VALUES ($1,$2,$3,$4,$5)',
     [userId || null, level, title.slice(0, 120), body.slice(0, 400), target]);
+  // Đẩy thêm về điện thoại (app tắt vẫn nhận); lỗi gửi không làm hỏng luồng chính
+  await require('./push').sendPush(userId || null, { title, body, target, level }).catch(() => {});
 }
 async function logEvent(type, msg, uid = null) {
   await query('INSERT INTO events (type, msg, uid) VALUES ($1, $2, $3)', [type, msg.slice(0, 300), uid]);
@@ -396,6 +398,26 @@ async function applyPayment(session, amount, method, ref, by = null, content = n
 }
 
 // ---------------------------------------------------------------------
+// HOÀN TIỀN CỌC: tạo yêu cầu cho admin chuyển trả (mỗi lượt giữ chỗ hoàn tối đa 1 lần)
+//   Người dùng chưa lưu tài khoản nhận hoàn -> nhắc nhập trong trang Bãi đỗ & đặt chỗ
+// ---------------------------------------------------------------------
+async function createRefund(r, amount, reason) {
+  if (!(amount > 0)) return null;
+  const rows = await query(
+    `INSERT INTO refunds (reservation_id, user_id, amount, reason, code) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (reservation_id) WHERE reservation_id IS NOT NULL DO NOTHING RETURNING id`,
+    [r.id, r.user_id, amount, reason, r.deposit_code || ('R' + r.id)]);
+  if (!rows.length) return null;
+  const [u] = await query('SELECT refund_account, full_name, username FROM users WHERE id = $1', [r.user_id]);
+  await notice(r.user_id, 'info', `Sẽ hoàn ${fmtVnd(amount)} tiền cọc`,
+    u && u.refund_account ? `${reason}. Quản trị viên sẽ chuyển trả vào tài khoản bạn đã lưu.`
+      : `${reason}. Hãy nhập tài khoản nhận hoàn cọc ở trang Bãi đỗ & đặt chỗ để được chuyển trả.`, 'booking');
+  await notice(null, 'warn', `Cần hoàn cọc ${fmtVnd(amount)} · ${r.deposit_code || ''}`,
+    `${(u && (u.full_name || u.username)) || 'Người dùng'} — ${reason}. Vào Xử lý yêu cầu → Hoàn cọc để chuyển trả.`, 'requests');
+  return rows[0].id;
+}
+
+// ---------------------------------------------------------------------
 // Ghi nhận TIỀN CỌC của lượt giữ chỗ dài (webhook ngân hàng hoặc admin)
 // ---------------------------------------------------------------------
 async function applyDeposit(r, amount, method, ref, by = null, content = null) {
@@ -428,8 +450,8 @@ async function applyDeposit(r, amount, method, ref, by = null, content = null) {
   } else if (!enough) {
     await notice(r.user_id, 'warn', 'Tiền cọc chưa đủ', `Đã nhận ${fmtVnd(paid)}/${fmtVnd(r.deposit_amount)} cho lượt ${r.deposit_code}.`, 'booking');
   } else {
-    await notice(r.user_id, 'danger', 'Lượt giữ chỗ đã hết hạn', `Tiền cọc tới sau khi lượt đặt đã huỷ và chỗ đã có người khác giữ. Quản trị viên sẽ hoàn ${fmtVnd(paid)}.`, 'booking');
-    await notice(null, 'warn', `Hoàn cọc ${fmtVnd(paid)} · ${r.deposit_code}`, 'Cọc tới muộn, chỗ đã có người khác giữ — cần hoàn tiền cho người dùng.', 'booking');
+    await notice(r.user_id, 'danger', 'Lượt giữ chỗ đã hết hạn', `Tiền cọc tới sau khi lượt đặt đã huỷ và chỗ đã có người khác giữ.`, 'booking');
+    await createRefund({ ...r, deposit_paid: paid }, paid, 'Cọc tới sau khi lượt đặt đã hết hạn, chỗ đã có người khác giữ');
   }
   return { status, paid, enough };
 }
@@ -507,6 +529,25 @@ async function checkSlots(prev, next) {
 // Gọi mỗi lần ESP32 gửi trạng thái lên (khoảng 30 giây một lần).
 async function enforceWrongSlots(state) {
   const p = await getPricing();
+  // --- CẢNH BÁO TRỘM: xe rời chỗ đỗ > 3 phút (không quay lại) mà lượt gửi còn nợ phí -> nghi ra không trả tiền ---
+  const gone = await query(
+    `SELECT s.*, u.full_name, u.username, u.role FROM parking_sessions s LEFT JOIN users u ON u.id = s.user_id
+     WHERE s.status = 'parked' AND s.theft_at IS NULL AND s.vacated_at IS NOT NULL
+       AND s.vacated_at < now() - interval '3 minutes' AND s.vacated_at > now() - interval '2 hours'
+       AND (u.username IS NULL OR u.username NOT LIKE 'tc\\_%')`); // tài khoản kiểm thử tự động không bật cảnh báo thật
+  for (const s of gone) {
+    const b = billOf(s, p, s.role);
+    if (!(b.due > 0)) continue;
+    const marked = await query(`UPDATE parking_sessions SET theft_at = now(), theft_due = $2 WHERE id = $1 AND theft_at IS NULL RETURNING id`, [s.id, b.due]);
+    if (!marked.length) continue;
+    const who = s.guest ? `Khách của ${s.full_name || s.username}` : (s.full_name || s.username || 'Thẻ ' + (s.card_uid || '?'));
+    await logEvent('BAO_DONG', `CẢNH BÁO TRỘM: ${who} rời chỗ ${s.parked_slot || s.slot} khi chưa thanh toán ${fmtVnd(b.due)} (lượt ${s.code})`, s.card_uid);
+    await notice(null, 'danger', `Cảnh báo trộm: xe chưa thanh toán rời bãi`,
+      `${who} · lượt ${s.code} · chỗ ${s.parked_slot || s.slot} · còn nợ ${fmtVnd(b.due)}. Kiểm tra camera / cổng.`, 'parking');
+    await notice(s.user_id, 'danger', `Xe rời bãi khi chưa thanh toán ${fmtVnd(b.due)}`,
+      `Lượt ${s.code} chưa trả phí. Thanh toán ngay trong app (nội dung ${s.code}) để tránh bị ghi nợ và chặn lần vào sau.`, 'parking');
+    oled('CANH BAO', 'Xe chua thanh toan roi bai', { alert: true }).catch(() => {});
+  }
   // --- Quẹt ra rồi mà xe vẫn nằm ở ô đỗ sau exitCheckMinutes -> mở lại lượt gửi, phí tính tiếp từ giờ vào ---
   if (state) {
     const due = await query(
@@ -603,7 +644,7 @@ async function handleAppDoor(user, name) {
 }
 
 module.exports = {
-  enforceWrongSlots, handleAppDoor, feeSummary, payScreen, oledPay,
+  enforceWrongSlots, handleAppDoor, feeSummary, payScreen, oledPay, createRefund,
   SLOTS, DEFAULT_PRICING, DEFAULT_PAYMENT, CODE_RE, newCode, applyDeposit, payContent,
   getPricing, getPayment, saveSetting, autoConfirm,
   feeForMinutes, billOf, vietQr, crc16, fmtVnd, ascii,

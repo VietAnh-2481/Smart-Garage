@@ -29,6 +29,48 @@ const EVENT_META = {
   LOI: { category: 'system', level: 'danger', title: 'Lỗi thiết bị', target: 'overview' },
 };
 
+// GET /api/v1/notifications/alerts?after=<ISO> — cảnh báo cần BẬT CỬA SỔ ĐỎ trên app (mới sau mốc `after`, tối đa 10 phút)
+//   theft : xe rời chỗ khi chưa thanh toán (admin: mọi lượt · người dùng: lượt của mình)
+//   alarm : báo động an ninh từ ESP32 (chuyển động khi đang bảo vệ, quẹt thẻ lạ nhiều lần)
+//   notice: thông báo mức "nguy hiểm" gửi riêng (người dùng) / cho admin
+router.get('/alerts', async (req, res) => {
+  const admin = req.user.role === 'admin';
+  let after = new Date(String(req.query.after || ''));
+  const floor = new Date(Date.now() - 10 * 60000);
+  if (isNaN(after.getTime()) || after < floor) after = floor;
+  const iso = (t) => new Date(t).toISOString();
+  const out = [];
+  const thefts = await query(
+    `SELECT s.id, s.code, s.slot, s.parked_slot, s.theft_at, s.theft_due, s.guest, s.card_uid, u.full_name, u.username
+     FROM parking_sessions s LEFT JOIN users u ON u.id = s.user_id
+     WHERE s.theft_at > $1 ${admin ? '' : 'AND s.user_id = $2'} ORDER BY s.theft_at DESC LIMIT 5`, admin ? [after] : [after, req.user.id]).catch(() => []);
+  for (const t of thefts) {
+    out.push({
+      key: 'theft-' + t.id, kind: 'theft', ts: iso(t.theft_at), target: 'parking',
+      title: 'CẢNH BÁO TRỘM!', body: 'Phát hiện xe chưa thanh toán đã rời chỗ đỗ / đi qua cổng',
+      who: t.guest ? `Khách của ${t.full_name || t.username}` : (t.full_name || t.username || 'Không rõ chủ'),
+      username: t.username, amount: t.theft_due, code: t.code, slot: t.parked_slot || t.slot, card: t.card_uid, status: 'CHƯA THANH TOÁN',
+    });
+  }
+  // Báo động: admin thấy hết; người dùng chỉ khi liên quan tới mình (thẻ của mình / xe mình đang trong bãi)
+  const alarms = admin
+    ? await query(`SELECT e.id, e.ts, e.msg, e.uid FROM events e WHERE e.type = 'BAO_DONG' AND e.ts > $1 AND e.msg NOT LIKE 'CẢNH BÁO TRỘM%' ORDER BY e.id DESC LIMIT 3`, [after])
+    : await query(`SELECT e.id, e.ts, e.msg, e.uid FROM events e WHERE e.type = 'BAO_DONG' AND e.ts > $2 AND e.msg NOT LIKE 'CẢNH BÁO TRỘM%'
+                   AND (e.uid IN (SELECT uid FROM cards WHERE owner_id = $1)
+           OR EXISTS (SELECT 1 FROM parking_sessions s WHERE s.user_id = $1 AND s.entered_at <= e.ts
+                      AND (s.exited_at IS NULL OR s.exited_at >= e.ts))) ORDER BY e.id DESC LIMIT 3`, [req.user.id, after]);
+  for (const a of alarms) {
+    out.push({ key: 'alarm-' + a.id, kind: 'alarm', ts: iso(a.ts), target: 'security', title: 'BÁO ĐỘNG AN NINH!', body: a.msg, card: a.uid, status: 'ĐANG BÁO ĐỘNG' });
+  }
+  const nts = await query(
+    `SELECT id, ts, title, body, target FROM notices WHERE level = 'danger' AND ts > $1 AND ${admin ? 'user_id IS NULL' : 'user_id = $2'}
+       AND title NOT LIKE 'Cảnh báo trộm%' AND title NOT LIKE 'Xe rời bãi khi chưa thanh toán%' ORDER BY id DESC LIMIT 3`,
+    admin ? [after] : [after, req.user.id]);
+  for (const n of nts) out.push({ key: 'notice-' + n.id, kind: 'notice', ts: iso(n.ts), target: n.target || 'notifications', title: n.title, body: n.body });
+  out.sort((a, b) => (a.ts < b.ts ? 1 : -1));
+  res.json({ ok: true, now: new Date().toISOString(), data: out.slice(0, 5) });
+});
+
 async function buildNotifications(user) {
   const admin = user.role === 'admin';
   const items = [];
@@ -39,11 +81,15 @@ async function buildNotifications(user) {
     ? await query(
       `SELECT id, ts, type, msg FROM events WHERE type = ANY($1) AND ts > now() - interval '${DAYS} days' ORDER BY id DESC LIMIT 60`, [types])
     : await query(
-      `SELECT id, ts, type, msg FROM events
-       WHERE ts > now() - interval '${DAYS} days' AND (
-         type IN ('BAO_DONG', 'HEN_GIO')
-         OR (type IN ('RFID', 'CANH_BAO') AND uid IN (SELECT uid FROM cards WHERE owner_id = $1)))
-       ORDER BY id DESC LIMIT 40`, [user.id]);
+      // Người dùng: CHỈ sự kiện liên quan tới mình (thẻ của mình, báo động khi xe mình đang trong bãi).
+      // Mọi sự kiện khác của hệ thống chỉ admin xem và xử lý.
+      `SELECT e.id, e.ts, e.type, e.msg FROM events e
+       WHERE e.ts > now() - interval '${DAYS} days' AND (
+         (e.type IN ('RFID', 'CANH_BAO') AND e.uid IN (SELECT uid FROM cards WHERE owner_id = $1))
+         OR (e.type = 'BAO_DONG' AND (e.uid IN (SELECT uid FROM cards WHERE owner_id = $1)
+           OR EXISTS (SELECT 1 FROM parking_sessions s WHERE s.user_id = $1 AND s.entered_at <= e.ts
+                      AND (s.exited_at IS NULL OR s.exited_at >= e.ts)))))
+       ORDER BY e.id DESC LIMIT 40`, [user.id]);
   for (const e of evs) {
     const m = EVENT_META[e.type] || EVENT_META.HE_THONG;
     // Người dùng thường không cần chi tiết kỹ thuật của sự kiện hệ thống
