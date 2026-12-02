@@ -229,7 +229,7 @@ export default function LoginScreen({ device, onModeChange }) {
           </View>
 
           <View style={s.footer}>
-            <Text style={s.footText}>© 2026 SmartGarage N7-ST23A · Đồ án Lập trình di động 2</Text>
+            <Text style={s.footText}>© 2026 SmartGarage · Version 2.0</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
