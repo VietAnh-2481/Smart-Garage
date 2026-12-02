@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
 import { Card, Hint, Tag, styles } from '../components/ui';
 import { ControlRequestsCard } from '../components/ControlRequests';
-import { AdminRefunds } from '../components/Refunds';
+import { AdminDisputes, AdminRefunds } from '../components/Refunds';
 import { LateRequests } from './BookingScreen';
 import { ResetRequests } from './SettingsScreen';
 import { colors } from '../theme';
@@ -28,6 +28,7 @@ export default function RequestsScreen({ device, go }) {
     late: m.late || 0,
     deposits: m.deposits || 0,
     refunds: m.refunds || 0,
+    disputes: m.disputes || 0,
   };
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const refresh = useCallback(() => device.refreshCounts?.(), [device.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -44,6 +45,7 @@ export default function RequestsScreen({ device, go }) {
     ['controls', 'Điều khiển', 'Mở cổng, quạt, đèn, bảo vệ do người dùng xin'],
     ['late', 'Báo bận', 'Xin gia hạn giữ chỗ (kèm lý do, ảnh)'],
     ['deposits', 'Đặt cọc', 'Lượt giữ chỗ chờ xác nhận tiền cọc'],
+    ['disputes', 'Khiếu nại', 'Người dùng báo chưa nhận được tiền hoàn cọc'],
     ['refunds', 'Hoàn cọc', 'Tiền cọc cần chuyển trả cho người dùng'],
     ['resets', 'Quên mật khẩu', 'Người dùng xin mã đặt lại mật khẩu'],
   ];
@@ -97,7 +99,8 @@ export default function RequestsScreen({ device, go }) {
         {show('controls') ? <ControlRequestsCard device={device} /> : null}
         {show('late') ? <LateRequests device={device} onChange={refresh} /> : null}
         {show('deposits') ? <PendingDeposits device={device} onDone={refresh} /> : null}
-        {show('refunds') ? <AdminRefunds device={device} /> : null}
+        {show('disputes') ? <AdminDisputes device={device} onChange={refresh} /> : null}
+        {show('refunds') ? <AdminRefunds device={device} onChange={refresh} /> : null}
         {show('resets') ? <ResetBlock device={device} /> : null}
 
         {filter === 'all' && total === 0 ? (

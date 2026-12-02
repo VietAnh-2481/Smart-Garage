@@ -68,7 +68,7 @@ export default function OverviewScreen({ device, go, wide }) {
   const viewOnly = device.mode === 'backend' && !isAdmin(device);
   const pm = device.pendingMore || {};
   const reqTotal = (device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
-    + (pm.late || 0) + (pm.refunds || 0) + (pm.deposits || 0);
+    + (pm.late || 0) + (pm.refunds || 0) + (pm.deposits || 0) + (pm.disputes || 0);
   const name = (device.user?.fullName || device.user?.username || '').trim().split(' ').pop();
   const hour = new Date().getHours();
   const greet = hour < 11 ? tr('Chào buổi sáng') : hour < 14 ? tr('Chào buổi trưa') : hour < 18 ? tr('Chào buổi chiều') : tr('Chào buổi tối');

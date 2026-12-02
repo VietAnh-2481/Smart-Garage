@@ -81,7 +81,7 @@ export default function ProfileScreen({ device, go }) {
         {admin ? (
           <Item icon="✓" label="Xử lý yêu cầu" sub="Tài khoản, thẻ, điều khiển, báo bận, đặt cọc, hoàn cọc, quên mật khẩu"
             badge={(device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
-              + (device.pendingMore?.late || 0) + (device.pendingMore?.refunds || 0) + (device.pendingMore?.deposits || 0)}
+              + (device.pendingMore?.late || 0) + (device.pendingMore?.refunds || 0) + (device.pendingMore?.deposits || 0) + (device.pendingMore?.disputes || 0)}
             onPress={() => go?.('requests')} />
         ) : null}
         <Item icon={<BellIcon size={18} color={colors.text} />} label="Thông báo" badge={device.unreadNotifs} onPress={() => go?.('notifications')} />

@@ -269,7 +269,7 @@ function Shell({ device, onModeChange }) {
     if (key === 'requests') { // mọi yêu cầu người dùng gửi lên admin
       const m = device.pendingMore || {};
       return (device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
-        + (m.late || 0) + (m.refunds || 0) + (m.deposits || 0);
+        + (m.late || 0) + (m.refunds || 0) + (m.deposits || 0) + (m.disputes || 0);
     }
     return 0;
   };

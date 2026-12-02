@@ -15,7 +15,7 @@ import { Button, Card, Hint, Tag } from '../components/ui';
 import { describeAt, describeLeft } from '../components/WheelPicker';
 import SlotTimePicker from '../components/SlotTimePicker';
 import { pickPhoto } from '../components/Avatar';
-import { AdminRefunds, MyRefunds } from '../components/Refunds';
+import { AdminDisputes, AdminRefunds, MyRefunds } from '../components/Refunds';
 import TransferBox from '../components/TransferBox';
 import { Image } from 'react-native';
 import { colors } from '../theme';
@@ -279,7 +279,7 @@ export default function BookingScreen({ device }) {
       </Card>
       {admin ? <LateRequests device={device} onChange={load} /> : null}
       {/* Hoàn tiền cọc: người dùng nhập tài khoản nhận, admin quét QR chuyển trả */}
-      {admin ? <AdminRefunds device={device} /> : <MyRefunds device={device} />}
+      {admin ? <><AdminDisputes device={device} /><AdminRefunds device={device} /></> : <MyRefunds device={device} />}
     </View>
   );
 }
@@ -389,6 +389,17 @@ function DepositBox({ r, pay, admin, onConfirm }) {
   const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
   const remain = r.deposit.amount - r.deposit.paid;
   const content = r.deposit.content || r.deposit.code;
+  if (admin && !r.mine) {
+    return (
+      <View style={st.depMini}>
+        <View style={{ flex: 1 }}>
+          <Text style={st.depMiniTitle}>Chờ {r.who} chuyển cọc {vnd(remain)}</Text>
+          <Text style={st.depMiniSub}>Nội dung {content} · {left > 0 ? `còn ${mm}:${String(ss).padStart(2, '0')}` : 'đã quá hạn'}{pay?.autoConfirm ? ' · ngân hàng báo có sẽ tự xác nhận' : ''}</Text>
+        </View>
+        <Pressable onPress={onConfirm} style={st.depBtn}><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12.5 }}>Đã nhận cọc</Text></Pressable>
+      </View>
+    );
+  }
   return (
     <TransferBox qr={r.deposit.qr} amount={remain} kicker="CẦN ĐẶT CỌC"
       bank={pay?.bankLabel} accountNo={pay?.accountNo} accountName={pay?.accountName} content={content}
@@ -550,6 +561,9 @@ const st = {
   depNoteText: { color: colors.orange, fontWeight: '700', fontSize: 12.5, lineHeight: 18 },
   depBox: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
   depQr: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 4, alignSelf: 'flex-start' },
+  depMini: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, padding: 10, borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  depMiniTitle: { color: colors.text, fontWeight: '800', fontSize: 13.5 },
+  depMiniSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
   depKicker: { color: colors.red, fontSize: 11.5, fontWeight: '900', letterSpacing: 2 },
   depAmount: { color: colors.text, fontWeight: '900', fontSize: 28 },
   depLine: { color: colors.muted, fontSize: 12.5 },
