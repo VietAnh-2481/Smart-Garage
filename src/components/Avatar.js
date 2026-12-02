@@ -24,7 +24,8 @@ export function UserAvatar({ user, size = 44, bg = colors.surfaceAlt, color = co
 }
 
 // Ảnh đại diện bấm được để đổi: góc dưới có nút máy ảnh; withActions = hiện thêm nút "Đổi ảnh" / "Xoá ảnh"
-export function AvatarEditor({ device, size = 72, bg, color, ring, withActions = false, onMessage }) {
+// badge=false: không vẽ nút máy ảnh ở góc (chỗ đó dành cho chấm trạng thái) — vẫn bấm vào ảnh để đổi
+export function AvatarEditor({ device, size = 72, bg, color, ring, withActions = false, onMessage, badge = true }) {
   const [busy, setBusy] = useState(false);
   const user = device.user;
   const change = async () => {
@@ -42,15 +43,21 @@ export function AvatarEditor({ device, size = 72, bg, color, ring, withActions =
     try { await removeAvatar(device); onMessage?.({ ok: true, text: 'Đã xoá ảnh đại diện' }); }
     catch (e) { onMessage?.({ ok: false, text: e.message }); } finally { setBusy(false); }
   };
-  const badge = Math.max(22, Math.round(size * 0.34));
+  const bs = Math.max(22, Math.round(size * 0.34));
   return (
     <View style={{ alignItems: 'center', gap: 8 }}>
       <Pressable onPress={change} accessibilityLabel="Đổi ảnh đại diện" style={({ pressed }) => pressed && { opacity: 0.85 }}>
         <UserAvatar user={user} size={size} bg={bg} color={color} ring={ring} />
-        <View style={{ position: 'absolute', right: -2, bottom: -2, width: badge, height: badge, borderRadius: badge / 2, backgroundColor: colors.accent,
-          borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
-          {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <CameraGlyph size={badge * 0.55} />}
-        </View>
+        {badge ? (
+          <View style={{ position: 'absolute', right: -2, bottom: -2, width: bs, height: bs, borderRadius: bs / 2, backgroundColor: colors.accent,
+            alignItems: 'center', justifyContent: 'center' }}>
+            {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <CameraGlyph size={bs * 0.55} />}
+          </View>
+        ) : busy ? (
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderRadius: size / 2, backgroundColor: 'rgba(0,0,0,0.35)', alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator color="#FFFFFF" />
+          </View>
+        ) : null}
       </Pressable>
       {withActions ? (
         <View style={{ flexDirection: 'row', gap: 12 }}>
@@ -111,6 +118,44 @@ async function pickNative() {
 }
 
 export const pickAvatarImage = () => (Platform.OS === 'web' ? pickWeb() : pickNative());
+
+// Ảnh minh chứng (báo bận...): giữ tỉ lệ, cạnh dài tối đa `max` px, JPEG nén
+export function pickPhoto(max = 1000) {
+  if (Platform.OS === 'web') {
+    return new Promise((resolve, reject) => {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = 'image/*';
+      input.onchange = () => {
+        const file = input.files && input.files[0];
+        if (!file) return resolve(null);
+        const img = new window.Image();
+        img.onload = () => {
+          const k = Math.min(1, max / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(img.src);
+          resolve(c.toDataURL('image/jpeg', 0.72));
+        };
+        img.onerror = () => reject(new Error('Không đọc được ảnh này'));
+        img.src = URL.createObjectURL(file);
+      };
+      input.click();
+    });
+  }
+  return (async () => {
+    const Picker = require('expo-image-picker');
+    const perm = await Picker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) throw new Error('Cần quyền truy cập ảnh');
+    const r = await Picker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+    if (r.canceled || !r.assets?.length) return null;
+    const a = r.assets[0];
+    const M = require('expo-image-manipulator');
+    const resize = a.width >= a.height ? { width: Math.min(max, a.width) } : { height: Math.min(max, a.height) };
+    const out = await M.manipulateAsync(a.uri, [{ resize }], { compress: 0.72, format: M.SaveFormat.JPEG, base64: true });
+    return 'data:image/jpeg;base64,' + out.base64;
+  })();
+}
 
 export async function uploadAvatar(device, dataUri) {
   await device.api('/auth/me/avatar', { method: 'PUT', body: { image: dataUri } });

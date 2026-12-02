@@ -14,6 +14,8 @@ import QRCode from 'react-native-qrcode-svg';
 import { Button, Card, Hint, Tag } from '../components/ui';
 import { describeAt, describeLeft } from '../components/WheelPicker';
 import SlotTimePicker from '../components/SlotTimePicker';
+import { pickPhoto } from '../components/Avatar';
+import { Image } from 'react-native';
 import { colors } from '../theme';
 
 const NATIVE = Platform.OS !== 'web';
@@ -94,7 +96,7 @@ export default function BookingScreen({ device }) {
   const freeNow = slots.filter((sl) => sensor[sl] === false).length;
   const freeInWindow = slots.filter((sl) => cells[sl].key === 'free').length;
   const selOk = sel && cells[sel]?.key === 'free';
-  const needDeposit = !!rules?.depositOn && !admin && dur > (rules?.depositOverHours || 24) * 60;
+  const needDeposit = !!rules?.depositOn && dur > (rules?.depositOverHours || 5) * 60;
 
   const book = async () => {
     setMsg(null);
@@ -105,7 +107,7 @@ export default function BookingScreen({ device }) {
     try {
       const r = await device.api('/reservations', { method: 'POST', body: { slot: sel, startAt: start.toISOString(), endAt: end.toISOString(), plate: plate.trim() } });
       setMsg(r.status === 'pending'
-        ? { ok: true, text: `Đã giữ tạm chỗ ${sel}. Đặt cọc ${vnd(r.deposit.amount)} trong ${rules?.depositMinutes || 30} phút (mã QR ở danh sách bên dưới), quá hạn lượt đặt tự huỷ.` }
+        ? { ok: true, text: `Chưa nhận chỗ: quét QR đặt cọc ${vnd(r.deposit.amount)} trong ${rules?.depositMinutes || 30} phút (ở danh sách bên dưới). Trả cọc xong mới nhận chỗ ${sel}; quá hạn lượt đặt tự huỷ.` }
         : { ok: true, text: `Đã giữ chỗ ${sel} · ${describeAt(start)} → ${endText(start, end)}` });
       setSel(null);
       load();
@@ -140,10 +142,11 @@ export default function BookingScreen({ device }) {
   const timePanel = (
     <Card title="1 · Chọn khung giờ">
       <SlotTimePicker start={start} onStart={(d) => { setStart(d); setSel(null); }} dur={dur} onDur={(v) => { setDur(v); setSel(null); }}
-        durations={DURATIONS} depositOverMin={(rules?.depositOverHours || 24) * 60} pricing={pricing} />
+        durations={DURATIONS} depositOverMin={(rules?.depositOverHours || 5) * 60} depositOn={!!rules?.depositOn}
+        depositPercent={rules?.depositPercent || 30} pricing={pricing} />
       {needDeposit ? (
         <View style={st.depNote}>
-          <Text style={st.depNoteText}>Giữ chỗ trên {rules.depositOverHours} giờ cần đặt cọc {rules.depositPercent}% phí ước tính, chuyển trong {rules.depositMinutes} phút. Tiền cọc được trừ vào phí khi xe tới; huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.</Text>
+          <Text style={st.depNoteText}>Đặt cọc {rules.depositPercent}% trong {rules.depositMinutes} phút mới nhận chỗ. Quá {rules.noShowMinutes || 60} phút sau giờ bắt đầu chưa tới thì mất chỗ và mất cọc (có thể "Báo bận" để xin gia hạn). Huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.</Text>
         </View>
       ) : null}
       <View style={[st.window, { marginTop: 10 }]}>
@@ -225,7 +228,7 @@ export default function BookingScreen({ device }) {
         </View>
       </View>
       {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginBottom: 10 }}>{msg.text}</Text> : null}
-      <Button title={sel ? (needDeposit ? `Giữ chỗ ${sel} & đặt cọc` : `Giữ chỗ ${sel}`) : 'Chọn một ô trên sơ đồ'} variant="primary" onPress={book} loading={busy} disabled={!selOk} />
+      <Button title={sel ? (needDeposit ? `Đặt cọc để giữ chỗ ${sel}` : `Giữ chỗ ${sel}`) : 'Chọn một ô trên sơ đồ'} variant="primary" onPress={book} loading={busy} disabled={!selOk} />
     </Card>
   );
 
@@ -253,6 +256,8 @@ export default function BookingScreen({ device }) {
               </View>
               <Text style={st.itemWho}>{r.mine ? 'Bạn' : r.who}{r.plate ? ' · ' + r.plate : ''}{!r.ongoing ? ' · ' + describeLeft(r.startAt) : ''}</Text>
               {r.status === 'pending' && r.deposit && (r.mine || admin) ? <DepositBox r={r} pay={pay} admin={admin} onConfirm={() => confirmDeposit(r)} /> : null}
+              {r.status === 'active' && (r.mine || admin) ? <Text style={st.holdText}>Giữ chỗ tới {describeAt(r.holdUntil)} — quá giờ chưa tới sẽ mất chỗ{r.deposit ? ' và mất cọc' : ''}</Text> : null}
+              {r.mine && r.status === 'active' ? <LateBox r={r} device={device} onDone={load} /> : null}
             </View>
             {r.mine || device.user?.role === 'admin' ? (
               <Pressable onPress={() => cancel(r)} style={st.cancel}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Huỷ</Text></Pressable>
@@ -260,7 +265,105 @@ export default function BookingScreen({ device }) {
           </View>
         ))}
       </Card>
+      {admin ? <LateRequests device={device} onChange={load} /> : null}
     </View>
+  );
+}
+
+// Người đặt: báo bận / đến trễ (lý do + ảnh minh chứng) -> email + thông báo cho admin
+const LATE_STATUS = { pending: ['CHỜ DUYỆT', colors.orange], approved: ['ĐÃ GIA HẠN', colors.green], rejected: ['KHÔNG DUYỆT', colors.red] };
+function LateBox({ r, device, onDone }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [img, setImg] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const late = r.late;
+  if (late && late.status === 'pending') {
+    return <Text style={[st.lateTag, { color: colors.orange }]}>Đã báo bận — chờ quản trị viên duyệt gia hạn</Text>;
+  }
+  const send = async () => {
+    setMsg(null);
+    if (reason.trim().length < 10) return setMsg({ ok: false, text: 'Ghi rõ lý do (ít nhất 10 ký tự)' });
+    setBusy(true);
+    try {
+      await device.api(`/reservations/${r.id}/late`, { method: 'POST', body: { reason: reason.trim(), image: img || undefined } });
+      setOpen(false); setReason(''); setImg(null); onDone?.();
+    } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
+  };
+  const attach = async () => { try { const d = await pickPhoto(1000); if (d) setImg(d); } catch (e) { setMsg({ ok: false, text: e.message }); } };
+  return (
+    <View style={{ marginTop: 6 }}>
+      {late ? <Text style={[st.lateTag, { color: LATE_STATUS[late.status]?.[1] }]}>
+        Báo bận lần trước: {LATE_STATUS[late.status]?.[0]}{late.minutes ? ` +${late.minutes} phút` : ''}{late.note ? ' · ' + late.note : ''}</Text> : null}
+      {!open ? (
+        <Pressable onPress={() => setOpen(true)} style={st.lateBtn}><Text style={st.lateBtnText}>Báo bận / đến trễ</Text></Pressable>
+      ) : (
+        <View style={st.lateForm}>
+          <Text style={st.lateTitle}>Báo bận — xin gia hạn giữ chỗ</Text>
+          <TextInput value={reason} onChangeText={setReason} multiline placeholder="Lý do chính đáng (kẹt xe, việc gấp, xe hỏng...)"
+            placeholderTextColor={colors.faint} style={st.lateInput} maxLength={500} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Pressable onPress={attach} style={st.lateAttach}><Text style={st.lateAttachText}>{img ? 'Đổi ảnh' : 'Đính kèm ảnh minh chứng'}</Text></Pressable>
+            {img ? <Image source={{ uri: img }} style={{ width: 54, height: 54, borderRadius: 8 }} /> : null}
+            {img ? <Pressable onPress={() => setImg(null)}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Bỏ ảnh</Text></Pressable> : null}
+          </View>
+          {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginTop: 6 }}>{msg.text}</Text> : null}
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <Pressable onPress={send} disabled={busy} style={[st.lateSend, busy && { opacity: 0.6 }]}><Text style={{ color: '#fff', fontWeight: '800' }}>{busy ? 'Đang gửi…' : 'Gửi cho quản trị viên'}</Text></Pressable>
+            <Pressable onPress={() => setOpen(false)} style={st.lateCancel}><Text style={{ color: colors.muted, fontWeight: '700' }}>Huỷ</Text></Pressable>
+          </View>
+          <Text style={st.lateHint}>Quản trị viên nhận email kèm ảnh và quyết định gia hạn bao lâu.</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+// Admin: duyệt báo bận -> gia hạn giữ chỗ
+function LateRequests({ device, onChange }) {
+  const [list, setList] = useState([]);
+  const [msg, setMsg] = useState(null);
+  const [zoom, setZoom] = useState(null);
+  const load = useCallback(() => { device.api('/reservations/late-requests').then((r) => setList(r.data || [])).catch(() => {}); }, [device.api]);
+  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  const decide = async (l, approve, minutes) => {
+    setMsg(null);
+    try {
+      await device.api(`/reservations/late-requests/${l.id}/decide`, { method: 'POST', body: { approve, minutes } });
+      setMsg({ ok: true, text: approve ? `Đã gia hạn ${minutes} phút cho ${l.fullName || l.username}` : 'Đã từ chối' });
+      load(); onChange?.();
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+  };
+  const pending = list.filter((l) => l.status === 'pending');
+  return (
+    <Card title="Yêu cầu báo bận (quản trị)" right={<Tag text={pending.length + ' CHỜ DUYỆT'} on={!pending.length} danger={pending.length > 0} />}>
+      {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginBottom: 8 }}>{msg.text}</Text> : null}
+      {!list.length ? <Hint>Chưa có yêu cầu nào.</Hint> : list.map((l) => (
+        <View key={l.id} style={st.reqRow}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {l.image ? (
+              <Pressable onPress={() => setZoom(zoom === l.id ? null : l.id)}>
+                <Image source={{ uri: l.image }} style={{ width: zoom === l.id ? 220 : 64, height: zoom === l.id ? 220 : 64, borderRadius: 10 }} resizeMode="cover" />
+              </Pressable>
+            ) : <View style={st.noImg}><Text style={{ color: colors.faint, fontSize: 11 }}>Không ảnh</Text></View>}
+            <View style={{ flex: 1 }}>
+              <Text style={st.reqWho}>{l.fullName || l.username} · chỗ {l.slot} · {describeAt(l.startAt)}</Text>
+              <Text style={st.reqReason}>{l.reason}</Text>
+              <Text style={[st.lateTag, { color: LATE_STATUS[l.status]?.[1] }]}>{LATE_STATUS[l.status]?.[0]}{l.minutes ? ` +${l.minutes} phút` : ''}</Text>
+            </View>
+          </View>
+          {l.status === 'pending' ? (
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+              {[30, 60, 120].map((m) => (
+                <Pressable key={m} onPress={() => decide(l, true, m)} style={st.approve}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>Duyệt +{m} phút</Text></Pressable>
+              ))}
+              <Pressable onPress={() => decide(l, false)} style={st.reject}><Text style={{ color: colors.red, fontWeight: '800', fontSize: 13 }}>Từ chối</Text></Pressable>
+            </View>
+          ) : null}
+        </View>
+      ))}
+    </Card>
   );
 }
 
@@ -406,6 +509,24 @@ const st = {
   slotBadgeText: { color: colors.goldLight, fontWeight: '900', fontSize: 13 },
   itemTime: { color: colors.text, fontSize: 14.5, fontWeight: '700' },
   itemWho: { color: colors.muted, fontSize: 12.5, marginTop: 3 },
+  holdText: { color: colors.muted, fontSize: 12, marginTop: 4 },
+  lateTag: { fontSize: 12, fontWeight: '800', marginTop: 4 },
+  lateBtn: { alignSelf: 'flex-start', marginTop: 6, borderWidth: 1, borderColor: colors.accentLine, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.surface },
+  lateBtnText: { color: colors.accent, fontWeight: '800', fontSize: 12.5 },
+  lateForm: { marginTop: 8, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  lateTitle: { color: colors.text, fontWeight: '900', fontSize: 14, marginBottom: 8 },
+  lateInput: { minHeight: 70, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.sunken, borderRadius: 10, padding: 10, color: colors.text, fontSize: 14, textAlignVertical: 'top', marginBottom: 8 },
+  lateAttach: { borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  lateAttachText: { color: colors.accent, fontWeight: '700', fontSize: 12.5 },
+  lateSend: { backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
+  lateCancel: { borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
+  lateHint: { color: colors.faint, fontSize: 11.5, marginTop: 8 },
+  reqRow: { borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, marginBottom: 10, backgroundColor: colors.sunken },
+  reqWho: { color: colors.text, fontWeight: '800', fontSize: 13.5 },
+  reqReason: { color: colors.text, fontSize: 13, marginTop: 4, lineHeight: 18 },
+  noImg: { width: 64, height: 64, borderRadius: 10, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  approve: { backgroundColor: colors.green, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  reject: { backgroundColor: colors.redSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
   depNote: { backgroundColor: colors.orangeSoft, borderRadius: 12, padding: 12, marginTop: 10 },
   depNoteText: { color: colors.orange, fontWeight: '700', fontSize: 12.5, lineHeight: 18 },
   depBox: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },

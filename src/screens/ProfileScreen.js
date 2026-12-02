@@ -52,8 +52,8 @@ export default function ProfileScreen({ device, go }) {
         <View style={st.heroGlow} />
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
           <View>
-            <AvatarEditor device={device} size={72} bg="#E9EDF2" color="#9AA3B2" />
-            <View style={[st.online, { backgroundColor: device.deviceOnline ? colors.green : colors.faint }]} />
+            <AvatarEditor device={device} size={72} bg="#E9EDF2" color="#9AA3B2" badge={false} />
+            <View pointerEvents="none" style={[st.online, { backgroundColor: device.deviceOnline ? colors.green : colors.faint }]} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={st.name} numberOfLines={1}>{name}</Text>
@@ -80,6 +80,7 @@ export default function ProfileScreen({ device, go }) {
         <Item icon={<UserIcon size={18} color={colors.text} />} label="Thông tin cá nhân" sub="Họ tên, email, số điện thoại, mật khẩu" onPress={() => go?.('account')} />
         <Item icon={<BellIcon size={18} color={colors.text} />} label="Thông báo" badge={device.unreadNotifs} onPress={() => go?.('notifications')} />
         <Item icon={<CardIcon size={18} color={colors.text} />} label="Gửi xe & thanh toán" sub="Vé gửi xe, phí, mã QR mở cổng" onPress={() => go?.('parking')} />
+        <Item icon={<CalendarIcon size={18} color={colors.text} />} label="Báo bận / đến trễ" sub="Xin gia hạn giữ chỗ khi có việc đột xuất" onPress={() => go?.('booking')} />
         <Item icon={<CardIcon size={25} color={colors.text} chip={colors.gold} />} label="Thẻ của tôi" onPress={() => go?.('cards')} />
         <Item icon={<CalendarIcon size={19} color={colors.text} mark={colors.gold} />} label="Lịch giữ chỗ của tôi" onPress={() => go?.('booking')} />
         <Item icon="@" label="Liên hệ quản trị viên" onPress={() => go?.('about')} last />
@@ -129,7 +130,7 @@ const st = {
   heroGlow: { position: 'absolute', right: -90, top: -90, width: 240, height: 240, borderRadius: 120, backgroundColor: colors.goldGlow },
   avatar: { width: 72, height: 72, borderRadius: 36, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   avatarText: { color: colors.dark, fontSize: 26, fontWeight: '900' },
-  online: { position: 'absolute', right: 2, bottom: 2, width: 18, height: 18, borderRadius: 9, borderWidth: 3, borderColor: colors.dark },
+  online: { position: 'absolute', right: 1, bottom: 1, width: 18, height: 18, borderRadius: 9 }, // chấm trạng thái góc dưới phải, không viền
   name: { color: colors.onDark, fontSize: 22, fontWeight: '800', letterSpacing: -0.4 },
   email: { color: colors.onDarkMuted, fontSize: 14, marginTop: 2 },
   role: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginTop: 8 },
