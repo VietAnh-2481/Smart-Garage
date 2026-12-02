@@ -30,6 +30,9 @@ export function useBackendDevice() {
   const [pendingCount, setPendingCount] = useState(0); // admin: số yêu cầu đăng ký chờ duyệt
   const [pendingCards, setPendingCards] = useState(0); // admin: số thẻ chờ duyệt
   const [pendingResets, setPendingResets] = useState(0);
+  const [pendingControls, setPendingControls] = useState(0); // admin: số lệnh điều khiển chờ duyệt
+  const [requestNotice, setRequestNotice] = useState(null); // người dùng: yêu cầu vừa gửi tới admin
+  const [requestTick, setRequestTick] = useState(0);         // tăng mỗi lần gửi/duyệt -> danh sách yêu cầu tải lại
   const [unreadNotifs, setUnreadNotifs] = useState(0); // số thông báo chưa đọc // admin: số yêu cầu quên mật khẩu chờ gửi mã
   const [apiOk, setApiOk] = useState(false);
   const [apiDetail, setApiDetail] = useState('');
@@ -134,6 +137,7 @@ export function useBackendDevice() {
         setUser(me.user);
         setPendingCount(me.pendingCount || 0);
         setPendingCards(me.pendingCards || 0);
+        setPendingControls(me.pendingControls || 0);
         // Trạng thái cuối cùng lưu trong database (hiện ngay, trước khi realtime kịp về)
         api('/devices/esp32/state')
           .then((r) => { if (!cancelled && r.state) setState((old) => old || r.state); })
@@ -165,7 +169,7 @@ export function useBackendDevice() {
     if (!cfg?.token) return;
     // Kiểm tra định kỳ: máy chủ còn sống, tài khoản còn hiệu lực (bị khoá -> đăng xuất), số yêu cầu chờ duyệt
     const id = setInterval(() => {
-      api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
+      api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setPendingControls(r.pendingControls || 0); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
     }, API_CHECK_MS);
     return () => clearInterval(id);
   }, [cfg, api]);
@@ -196,8 +200,16 @@ export function useBackendDevice() {
     if (!deviceOnline) throw new Error('ESP32 đang offline — lệnh sẽ không được thực hiện');
     setBusy(true);
     try {
-      await api('/devices/esp32/' + path, { method: 'POST', body });
-      addLog(`${label} (app → máy chủ → MQTT)`, cat);
+      const r = await api('/devices/esp32/' + path, { method: 'POST', body });
+      if (r && r.pending) {
+        // Người dùng chỉ được xem: lệnh thành yêu cầu, admin duyệt mới gửi xuống ESP32
+        addLog(`Đã gửi yêu cầu "${r.request?.label || label}" — chờ admin duyệt`, cat);
+        setRequestNotice({ id: r.request?.id, label: r.request?.label || label, duplicate: !!r.duplicate, at: Date.now() });
+        setRequestTick((t) => t + 1);
+      } else {
+        addLog(`${label} (app → máy chủ → MQTT)`, cat);
+      }
+      return r;
     } catch (e) {
       addLog(`Lỗi khi ${label.toLowerCase()}: ${e.message}`, 'LOI');
       throw e;
@@ -216,7 +228,9 @@ export function useBackendDevice() {
     mode: 'backend',
     endpointLabel: cfg?.serverUrl || '',
     configured: !!cfg?.token,
-    backend: cfg, user, pendingCount, setPendingCount, pendingCards, pendingResets, unreadNotifs, setUnreadNotifs, login, logout: () => logout(), api,
+    backend: cfg, user, pendingCount, setPendingCount, pendingCards, pendingResets, unreadNotifs,
+    pendingControls, setPendingControls, requestNotice, clearRequestNotice: () => setRequestNotice(null),
+    requestTick, bumpRequests: () => setRequestTick((t) => t + 1), setUnreadNotifs, login, logout: () => logout(), api,
     refreshMe: () => api('/auth/me').then((r) => { setUser(r.user); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {}),
     apiOnline: apiOk, apiDetail,
     conn, brokerOnline, deviceOnline, deviceStatus,
@@ -227,7 +241,7 @@ export function useBackendDevice() {
     reconnect: () => {
       mq.reconnectNow();
       if (cfgRef.current?.token) {
-        api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
+        api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setPendingControls(r.pendingControls || 0); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
       }
     },
   };

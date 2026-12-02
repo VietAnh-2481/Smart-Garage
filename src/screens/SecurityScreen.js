@@ -2,6 +2,7 @@
 import React from 'react';
 import { Alert, Text, View } from 'react-native';
 import { Button, Card, FadeIn, Hint, isAdmin, Row, Tag, styles } from '../components/ui';
+import { ControlRequestsCard } from '../components/ControlRequests';
 import { colors } from '../theme';
 
 export default function SecurityScreen({ device }) {
@@ -20,6 +21,7 @@ export default function SecurityScreen({ device }) {
 
   return (
     <View>
+      {device.mode === 'backend' && device.api ? <ControlRequestsCard device={device} compact /> : null}
       {s.alarm ? (
         <FadeIn style={{ backgroundColor: colors.redSoft, borderColor: colors.redLine, borderWidth: 1, borderRadius: 16, padding: 16, marginBottom: 14 }}>
           <Text style={{ color: colors.red, fontSize: 20, fontWeight: '900' }}>BÁO ĐỘNG</Text>
