@@ -111,6 +111,92 @@ function init() {
         payload  TEXT NOT NULL,
         status   TEXT NOT NULL,
         error    TEXT)`);
+      // Lượt gửi xe (quét thẻ vào -> chỉ định chỗ -> thanh toán -> quét thẻ ra)
+      await db.query(`CREATE TABLE IF NOT EXISTS parking_sessions (
+        id                SERIAL PRIMARY KEY,
+        code              TEXT UNIQUE NOT NULL,          -- mã thanh toán, ghi trong nội dung chuyển khoản (SGxxxxxx)
+        card_uid          TEXT NOT NULL,
+        user_id           INT REFERENCES users(id) ON DELETE SET NULL,
+        slot              TEXT,                          -- chỗ được chỉ định P1/P2
+        slot_status       TEXT NOT NULL DEFAULT 'pending', -- pending: chưa đỗ · ok: đúng chỗ · wrong: sai chỗ
+        parked_slot       TEXT,                          -- chỗ thực tế cảm biến thấy xe
+        reservation_id    INT,
+        entered_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+        exit_requested_at TIMESTAMPTZ,                   -- lần quét thẻ ra gần nhất (chưa trả tiền)
+        exited_at         TIMESTAMPTZ,
+        fee               INT NOT NULL DEFAULT 0,        -- phí lúc ra (VND)
+        paid_amount       INT NOT NULL DEFAULT 0,
+        paid_at           TIMESTAMPTZ,
+        claimed_at        TIMESTAMPTZ,                   -- người dùng bấm "Tôi đã chuyển khoản" (chờ admin xác nhận)
+        vacated_at        TIMESTAMPTZ,                   -- cảm biến thấy xe đã rời chỗ (tính phí tới lúc này)
+        status            TEXT NOT NULL DEFAULT 'parked', -- parked · closed · debt (admin cho ra khi chưa trả)
+        note              TEXT)`);
+      await db.query(`CREATE INDEX IF NOT EXISTS idx_parking_open ON parking_sessions(card_uid) WHERE status = 'parked'`);
+      await db.query(`CREATE TABLE IF NOT EXISTS payments (
+        id          SERIAL PRIMARY KEY,
+        session_id  INT REFERENCES parking_sessions(id) ON DELETE SET NULL,
+        amount      INT NOT NULL,
+        method      TEXT NOT NULL,                       -- sepay · admin
+        ref         TEXT UNIQUE,                         -- mã giao dịch ngân hàng (chống ghi trùng)
+        content     TEXT,
+        created_by  TEXT,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now())`);
+      // Thông báo do hệ thống tạo (đỗ sai chỗ, đã thanh toán...). user_id NULL = gửi cho admin
+      await db.query(`CREATE TABLE IF NOT EXISTS notices (
+        id       BIGSERIAL PRIMARY KEY,
+        ts       TIMESTAMPTZ NOT NULL DEFAULT now(),
+        user_id  INT REFERENCES users(id) ON DELETE CASCADE,
+        level    TEXT NOT NULL DEFAULT 'info',
+        title    TEXT NOT NULL,
+        body     TEXT NOT NULL,
+        target   TEXT NOT NULL DEFAULT 'booking')`);
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS conflict_notified BOOLEAN NOT NULL DEFAULT false`);
+      // Chủ thẻ tự KHOÁ thẻ khi quên / mất thẻ (thẻ khoá không mở được cổng, vẫn ra vào bằng mã QR)
+      await db.query(`ALTER TABLE cards ADD COLUMN IF NOT EXISTS locked BOOLEAN NOT NULL DEFAULT false`);
+      // Lượt gửi xe bắt đầu bằng mã QR (không có thẻ) + cách vào/ra
+      await db.query(`ALTER TABLE parking_sessions ALTER COLUMN card_uid DROP NOT NULL`);
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS via_in TEXT`);
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS via_out TEXT`);
+      // Đặt cọc cho lượt giữ chỗ dài (> 24 giờ)
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS deposit_amount INT NOT NULL DEFAULT 0`);
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS deposit_paid INT NOT NULL DEFAULT 0`);
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS deposit_code TEXT UNIQUE`);
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS deposit_due_at TIMESTAMPTZ`);
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS deposit_paid_at TIMESTAMPTZ`);
+      await db.query(`ALTER TABLE reservations ADD COLUMN IF NOT EXISTS deposit_used BOOLEAN NOT NULL DEFAULT false`);
+      await db.query(`ALTER TABLE payments ADD COLUMN IF NOT EXISTS reservation_id INT REFERENCES reservations(id) ON DELETE SET NULL`);
+      // CHỐNG ĐẶT ĐÈ ở mức database: 2 lượt còn hiệu lực của cùng 1 chỗ không được chồng giờ
+      // (kể cả 2 người bấm "Giữ chỗ" cùng lúc). Lượt chờ cọc quá hạn được đổi sang 'expired' trước khi đặt mới.
+      try {
+        await db.query(`CREATE EXTENSION IF NOT EXISTS btree_gist`);
+        const [{ has }] = await db.query(`SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'reservations_no_overlap') AS has`);
+        if (!has) {
+          await db.query(`ALTER TABLE reservations ADD CONSTRAINT reservations_no_overlap
+            EXCLUDE USING gist (slot WITH =, tstzrange(start_at, end_at) WITH &&) WHERE (status IN ('active', 'pending'))`);
+        }
+      } catch (e) {
+        console.error('[DB] Không tạo được ràng buộc chống trùng giờ (vẫn kiểm tra trong code):', e.message);
+      }
+      // Ảnh đại diện (data URI đã thu nhỏ) + email đã xác thực
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT`);
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT false`);
+      // Đăng ký chờ xác thực email: thông tin tạm + mã băm, hết hạn 10 phút
+      await db.query(`CREATE TABLE IF NOT EXISTS signup_verifications (
+        id          TEXT PRIMARY KEY,
+        email       TEXT NOT NULL,
+        code_hash   TEXT NOT NULL,
+        payload     JSONB NOT NULL,
+        attempts    INT NOT NULL DEFAULT 0,
+        used        BOOLEAN NOT NULL DEFAULT false,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+        expires_at  TIMESTAMPTZ NOT NULL)`);
+      // Đỗ sai chỗ: mốc bắt đầu sai chỗ + tiền phạt (cộng vào phí khi ra)
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS wrong_since TIMESTAMPTZ`);
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS penalty INT NOT NULL DEFAULT 0`);
+      // Nhập sai mã cổng -> giới hạn số lần thử (chống dò mã 6 số)
+      await db.query(`CREATE TABLE IF NOT EXISTS gate_attempts (
+        id BIGSERIAL PRIMARY KEY, user_id INT REFERENCES users(id) ON DELETE CASCADE,
+        ok BOOLEAN NOT NULL, ts TIMESTAMPTZ NOT NULL DEFAULT now())`);
       const [{ n }] = await db.query('SELECT COUNT(*)::int AS n FROM users');
       if (n === 0) {
         await db.query(

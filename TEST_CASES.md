@@ -391,7 +391,7 @@ Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env
 | TC-API-006 | Verify malformed JSON is rejected (400) | Medium | Pass |
 | TC-API-007 | Verify mqtt-config returns the read-only realtime account | Medium | Pass |
 | TC-API-008 | Verify history endpoints return lists | Medium | Pass |
-| TC-API-009 | Verify a self-registered account cannot log in before approval (403) | High | Pass |
+| TC-API-009 | Verify self-registration must pass email verification: direct sign-up 400, no email 400, wrong code 400 | High | Pass |
 | TC-API-010 | Verify the admin approves the account and the client can log in | High | Pass |
 | TC-API-011 | Verify a client cannot use admin endpoints (403) | High | Pass |
 | TC-API-012 | Verify a client registers a card and only the admin can approve it; list is sent to the ESP32 | High | Pass |
@@ -400,15 +400,23 @@ Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env
 | TC-API-015 | Verify the admin cannot demote or lock themselves (400) | Medium | Pass |
 | TC-API-016 | Verify ingest requires the device key (401) | High | Pass |
 | TC-API-017 | Verify ingest with the device key validates and stores data | Medium | Pass |
-| TC-API-018 | Verify registration requires an email or phone number (400) | Medium | Pass |
+| TC-API-018 | Verify registration requires an email; unknown contact on forgot-password is reported (404) | Medium | Pass |
 | TC-API-019 | Verify forgot password by phone: admin issues a code, a wrong code is rejected, the right code resets the password | High | Pass |
 | TC-API-020 | Verify a client only sees their own commands and card events | High | Pass |
 | TC-API-021 | Verify parking reservation: booking works, overlapping time is rejected (409), owner can cancel | High | Pass |
 | TC-API-022 | Verify invalid timer value (fanOffAt) is rejected (400) | Medium | Pass |
 | TC-API-023 | Verify notifications are scoped: admin feed vs personal feed; client never sees admin "action" items | High | Pass |
 | TC-API-024 | Verify only admin can change the garage address (client 403, invalid coordinates 400) | Medium | Pass |
+| TC-API-025 | Verify parking pricing and "my ticket" are available to a client; session list is admin-only (403) | Medium | Pass |
+| TC-API-026 | Verify a wrong or malformed gate QR code is rejected (400 / 429 after 5 failures) | High | Pass |
+| TC-API-027 | Verify card scan: entry opens the gate and assigns a slot; exit within the free minutes opens again | High | Pass |
+| TC-API-028 | Verify an owner-locked card is denied at the gate and works again after unlocking | High | Pass |
+| TC-API-029 | Verify a booking longer than 24 h waits for a deposit (QR + code) and still blocks overlapping bookings (409) | High | Pass |
+| TC-API-030 | Verify avatar upload: invalid image 400, valid image saved in /me, delete works | Low | Pass |
+| TC-API-031 | Verify payment history: client sees own payments; receipt history with today/7-day/month totals is admin-only (403) | Medium | Pass |
+| TC-API-032 | Verify admin overview statistics: daily entries/exits/revenue for every day of the range, 24-hour distribution and totals; client 403 | Medium | Pass |
 
-Evidence: terminal output `ℹ tests 17 · ℹ pass 17 · ℹ fail 0` (take a screenshot).
+Evidence: terminal output `ℹ tests 32 · ℹ pass 32 · ℹ fail 0` (take a screenshot).
 
 ---
 
@@ -455,7 +463,7 @@ Evidence: terminal output `ℹ tests 17 · ℹ pass 17 · ℹ fail 0` (take a sc
 | End-to-End (B) | 7 | 1 | 0 | 1 | 5 | 100 % |
 | Broker (C) | 6 | 2 | 0 | 0 | 4 | 100 % |
 | Firmware (D) | 5 | 2 | 0 | 0 | 3 | 100 % |
-| Backend API (E) | 17 | 17 | 0 | 0 | 0 | 100 % |
-| **Total** | **47** | **23** | **0** | **1** | **23** | **100 %** |
+| Backend API (E) | 32 | 32 | 0 | 0 | 0 | 100 % |
+| **Total** | **62** | **38** | **0** | **1** | **23** | **100 %** |
 
 Bugs: Major 1 found / 1 fixed · Minor 2 found / 2 fixed · Critical 0.

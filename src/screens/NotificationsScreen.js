@@ -7,7 +7,7 @@
 // =====================================================================
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { Card, HoverLift, Hint } from '../components/ui';
+import { Card, DayGroups, HoverLift, Hint } from '../components/ui';
 import { colors } from '../theme';
 
 const FILTERS = [
@@ -118,18 +118,18 @@ export default function NotificationsScreen({ device, go }) {
       </View>
 
       {/* Danh sách */}
-      <View style={st.list}>
+      <View style={loaded && rest.length ? { marginBottom: 16 } : st.list}>
         {!loaded ? <Hint style={{ padding: 18 }}>Đang tải...</Hint> : rest.length === 0 ? (
           <View style={st.empty}>
             <Text style={st.emptyIcon}>✓</Text>
             <Text style={st.emptyText}>Không có thông báo nào</Text>
           </View>
         ) : null}
-        {rest.map((n, i) => {
+        <DayGroups key={filter} items={rest} initial={3} alertOf={(n) => n.level === 'danger'} render={(n, i, shown) => {
           const L = LEVEL[n.level] || LEVEL.info;
           return (
             <Pressable key={n.id} onPress={() => n.target && go?.(n.target)}
-              style={({ hovered }) => [st.item, i === rest.length - 1 && { borderBottomWidth: 0 }, n.unread && { backgroundColor: colors.accentSoft }, hovered && { backgroundColor: colors.hover }]}>
+              style={({ hovered }) => [st.item, i === shown.length - 1 && { borderBottomWidth: 0 }, n.unread && { backgroundColor: colors.accentSoft }, hovered && { backgroundColor: colors.hover }]}>
               <View style={[st.icon, { backgroundColor: L.bg }]}><Text style={[st.iconText, { color: L.fg }]}>{L.icon}</Text></View>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -142,7 +142,7 @@ export default function NotificationsScreen({ device, go }) {
               {n.unread ? <View style={st.dot} /> : <Text style={st.chev}>›</Text>}
             </Pressable>
           );
-        })}
+        }} />
       </View>
     </View>
   );
@@ -167,7 +167,7 @@ const st = {
   filterCount: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   filterCountText: { color: colors.muted, fontSize: 11, fontWeight: '800' },
   list: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 22, overflow: 'hidden', marginBottom: 16 },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.line },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 6, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, borderRadius: 10 },
   icon: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   iconText: { fontSize: 18, fontWeight: '900' },
   itemTitle: { color: colors.text, fontSize: 14.5, fontWeight: '700', flexShrink: 1 },

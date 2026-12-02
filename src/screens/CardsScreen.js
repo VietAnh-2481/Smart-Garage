@@ -9,7 +9,7 @@
 // =====================================================================
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, Text, TextInput, View } from 'react-native';
-import { Button, Card, Hint, Row, Tag, styles } from '../components/ui';
+import { Button, Card, DayGroups, Hint, Row, Tag, styles } from '../components/ui';
 import { colors } from '../theme';
 
 const STATUS_TEXT = { pending: 'CHỜ DUYỆT', active: 'HỢP LỆ', disabled: 'ĐÃ KHOÁ' };
@@ -123,8 +123,19 @@ function CardsCloud({ device }) {
                   </Text>
                   <Text style={styles.sub}>Lần quẹt gần nhất: {c.lastUsed || 'chưa dùng'}</Text>
                 </View>
-                <Tag text={STATUS_TEXT[c.status]} on={c.status === 'active'} danger={c.status === 'disabled'} />
+                <Tag text={c.locked && c.status === 'active' ? 'CHỦ THẺ ĐÃ KHOÁ' : STATUS_TEXT[c.status]} on={c.status === 'active' && !c.locked} danger={c.status === 'disabled' || c.locked} />
               </View>
+              {/* Chủ thẻ tự khoá khi quên / mất thẻ: thẻ không mở được cổng, chủ thẻ ra vào bằng mã QR ở cổng */}
+              {c.status === 'active' && (c.ownerUsername === device.user?.username || !admin) ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, padding: 10, borderRadius: 12,
+                  backgroundColor: c.locked ? colors.redSoft : colors.sunken }}>
+                  <Text style={[styles.sub, { flex: 1, color: c.locked ? colors.red : colors.muted }]}>
+                    {c.locked ? 'Thẻ đang khoá — quẹt thẻ sẽ bị từ chối. Ra vào bằng "Mã QR ở cổng" trong trang Gửi xe.' : 'Quên hoặc mất thẻ? Khoá ngay để người khác không dùng được.'}
+                  </Text>
+                  <Link text={c.locked ? 'Mở khoá' : 'Khoá thẻ'} danger={!c.locked}
+                    onPress={() => act(() => api(`/cards/${c.id}/lock`, { method: 'POST', body: { locked: !c.locked } }), (c.locked ? 'Đã mở khoá thẻ ' : 'Đã khoá thẻ ') + (c.label || c.uid))} />
+                </View>
+              ) : null}
               {admin ? (
                 <View style={{ flexDirection: 'row', gap: 16, marginTop: 8 }}>
                   <Link
@@ -163,7 +174,7 @@ function AccessLog({ access, admin, onRefresh }) {
       {access.length === 0 ? (
         <Hint>Chưa có lượt ra vào.</Hint>
       ) : (
-        access.map((e) => {
+        <DayGroups items={access} alertOf={(e) => e.type !== 'RFID'} render={(e) => {
           // Lượt quẹt hợp lệ nhưng thẻ đã bị xoá sau đó -> không còn biết chủ thẻ
           const deleted = e.type === 'RFID' && !e.ownerUsername;
           const r = deleted ? { text: 'THẺ ĐÃ XOÁ', color: colors.muted } : RESULT[e.type] || RESULT.RFID;
@@ -184,7 +195,7 @@ function AccessLog({ access, admin, onRefresh }) {
               <Text style={{ color: r.color, fontWeight: '800', fontSize: 11 }}>{r.text}</Text>
             </View>
           );
-        })
+        }} />
       )}
     </Card>
   );

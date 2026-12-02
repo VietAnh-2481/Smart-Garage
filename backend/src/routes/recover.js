@@ -45,19 +45,24 @@ async function findByContact(c) {
 
 const newCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
 
-function mailHtml(code, name) {
+const MAIL_TEXT = {
+  reset: { subject: 'mã khôi phục mật khẩu', line: 'Mã khôi phục mật khẩu của bạn là:', ttl: CODE_TTL_MIN },
+  signup: { subject: 'mã xác thực đăng ký', line: 'Mã xác thực email để hoàn tất đăng ký tài khoản SmartGarage:', ttl: 10 },
+};
+function mailHtml(code, name, purpose = 'reset') {
+  const t = MAIL_TEXT[purpose] || MAIL_TEXT.reset;
   return `<div style="font-family:Arial,sans-serif;font-size:15px;color:#111;max-width:480px">
     <h2 style="margin:0 0 12px">SmartGarage N7-ST23A</h2>
     <p>Xin chào ${name || ''},</p>
-    <p>Mã khôi phục mật khẩu của bạn là:</p>
+    <p>${t.line}</p>
     <p style="font-size:34px;font-weight:700;letter-spacing:10px;margin:16px 0">${code}</p>
-    <p>Mã có hiệu lực trong ${CODE_TTL_MIN} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p></div>`;
+    <p>Mã có hiệu lực trong ${t.ttl} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p></div>`;
 }
 
 // Gửi mã qua email. Ưu tiên Gmail (SMTP_USER + SMTP_PASS = mật khẩu ứng dụng), sau đó Resend.
-async function sendEmail(to, code, name) {
+async function sendEmail(to, code, name, purpose = 'reset') {
   if (!to) return false;
-  const subject = `SmartGarage — mã khôi phục mật khẩu: ${code}`;
+  const subject = `SmartGarage — ${(MAIL_TEXT[purpose] || MAIL_TEXT.reset).subject}: ${code}`;
   if (config.smtpUser && config.smtpPass) {
     try {
       const nodemailer = require('nodemailer');
@@ -65,7 +70,7 @@ async function sendEmail(to, code, name) {
         host: config.smtpHost, port: 465, secure: true,
         auth: { user: config.smtpUser, pass: config.smtpPass },
       });
-      await tr.sendMail({ from: `"SmartGarage" <${config.smtpUser}>`, replyTo: config.mailReplyTo, to, subject, html: mailHtml(code, name) });
+      await tr.sendMail({ from: `"SmartGarage" <${config.smtpUser}>`, replyTo: config.mailReplyTo, to, subject, html: mailHtml(code, name, purpose) });
       return true;
     } catch (e) {
       console.error('[MAIL] Gmail lỗi:', e.message);
@@ -76,7 +81,7 @@ async function sendEmail(to, code, name) {
       const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + config.resendKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: config.mailFrom, to: [to], subject, html: mailHtml(code, name) }),
+        body: JSON.stringify({ from: config.mailFrom, to: [to], subject, html: mailHtml(code, name, purpose) }),
       });
       return r.ok;
     } catch {
@@ -189,3 +194,5 @@ router.delete('/resets/:id', requireAuth, requireAdmin, async (req, res) => {
 
 module.exports = router;
 module.exports.parseContact = parseContact;
+module.exports.sendEmail = sendEmail;
+module.exports.mask = mask;

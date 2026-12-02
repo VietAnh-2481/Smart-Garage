@@ -70,8 +70,11 @@ export const login = (baseUrl, username, password) =>
   request(baseUrl, '/auth/login', { method: 'POST', body: { username, password } });
 
 // Người mới tự đăng ký -> tài khoản chờ quản trị viên duyệt
-export const register = (baseUrl, { username, password, fullName, note, email, phone }) =>
-  request(baseUrl, '/auth/register', { method: 'POST', body: { username, password, fullName, note, email, phone } });
+// Đăng ký 2 bước: gửi mã xác thực về email -> nhập mã mới tạo tài khoản (chờ admin duyệt)
+export const registerStart = (baseUrl, { username, password, fullName, note, email, phone }) =>
+  request(baseUrl, '/auth/register/start', { method: 'POST', body: { username, password, fullName, note, email, phone } });
+export const registerVerify = (baseUrl, { verifyId, code }) =>
+  request(baseUrl, '/auth/register/verify', { method: 'POST', body: { verifyId, code } });
 
 // Quên mật khẩu: xin mã 6 số (gửi email, hoặc admin nhắn qua SĐT) rồi đặt mật khẩu mới
 export const forgotPassword = (baseUrl, contact) =>

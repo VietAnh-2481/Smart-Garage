@@ -5,7 +5,7 @@
 // Định dạng gọn (ESP32 không cần thư viện JSON), mỗi dòng một thẻ:
 //   1D 34 E9 00|Nguyễn Văn A
 //   A1 B2 C3 D4|Trần Thị B
-// Chỉ gồm thẻ đang dùng (active) của tài khoản đang dùng (active).
+// Chỉ gồm thẻ đang dùng (active), chủ thẻ KHÔNG khoá, của tài khoản đang dùng (active).
 // =====================================================================
 const config = require('./config');
 const { query } = require('./db');
@@ -20,7 +20,7 @@ async function buildCardList() {
   const rows = await query(
     `SELECT c.uid, COALESCE(NULLIF(u.full_name, ''), u.username) AS name
      FROM cards c JOIN users u ON u.id = c.owner_id
-     WHERE c.status = 'active' AND u.status = 'active'
+     WHERE c.status = 'active' AND u.status = 'active' AND c.locked = false
      ORDER BY c.id LIMIT $1`,
     [MAX_CARDS]
   );

@@ -12,6 +12,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, Pressable, Text, View } from 'react-native';
 import { Card, FadeIn, HoverLift, Hint, isAdmin, Row, Tag, styles } from '../components/ui';
+import AdminStats from '../components/AdminStats';
 import MiniChart from '../components/MiniChart';
 import { SvgXml } from 'react-native-svg';
 import { colors } from '../theme';
@@ -177,6 +178,8 @@ export default function OverviewScreen({ device, go, wide }) {
 
       {isAdmin(device) ? (
         <View style={{ marginTop: 16 }}>
+          {/* Tổng quan ra vào + doanh thu (chỉ admin) */}
+          {device.mode === 'backend' && device.api ? <AdminStats device={device} /> : null}
           <Card title={tr('Kết nối')} collapsible defaultOpen={false}>
             {device.mode === 'backend' ? (
               <Row label="Máy chủ (Vercel)" sub={device.endpointLabel} right={<Tag text={device.apiOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.apiOnline} danger={!device.apiOnline} />} />

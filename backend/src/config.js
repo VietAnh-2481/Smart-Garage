@@ -34,6 +34,9 @@ module.exports = {
   // Khoá bí mật ESP32 gửi kèm header X-Device-Key khi POST /api/v1/ingest/*
   deviceKey: process.env.DEVICE_KEY || '',
 
+  // Webhook SePay (báo có tiền vào tài khoản ngân hàng) — header "Authorization: Apikey <SEPAY_API_KEY>"
+  sepayApiKey: process.env.SEPAY_API_KEY || '',
+
   // Broker MQTT: backend chỉ dùng để PUBLISH lệnh (QoS 1)
   mqtt: {
     url: process.env.MQTT_URL || 'mqtt://localhost:1883',   // EMQX: mqtts://<address>:8883

@@ -217,6 +217,7 @@ export function useBackendDevice() {
     endpointLabel: cfg?.serverUrl || '',
     configured: !!cfg?.token,
     backend: cfg, user, pendingCount, setPendingCount, pendingCards, pendingResets, unreadNotifs, setUnreadNotifs, login, logout: () => logout(), api,
+    refreshMe: () => api('/auth/me').then((r) => { setUser(r.user); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {}),
     apiOnline: apiOk, apiDetail,
     conn, brokerOnline, deviceOnline, deviceStatus,
     topics, settings: null,

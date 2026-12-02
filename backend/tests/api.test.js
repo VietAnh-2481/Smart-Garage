@@ -101,21 +101,27 @@ test('TC-API-008 history endpoints return lists', async () => {
 });
 
 // ---------------- Đăng ký + phân quyền ----------------
-test('TC-API-009 self-registered account cannot log in before approval', async () => {
+test('TC-API-009 self-registration must pass email verification (no direct sign-up)', async () => {
   const r = await call('/auth/register', { method: 'POST', body: CLIENT });
-  assert.strictEqual(r.status, 201);
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual(r.body.code, 'EMAIL_VERIFY_REQUIRED');
+  const noEmail = await call('/auth/register/start', { method: 'POST', body: CLIENT }); // CLIENT chỉ có SĐT
+  assert.strictEqual(noEmail.status, 400, 'đăng ký phải có email để nhận mã');
+  const fake = await call('/auth/register/verify', { method: 'POST', body: { verifyId: 'khong-co', code: '123456' } });
+  assert.strictEqual(fake.status, 400, 'mã xác thực sai / không tồn tại phải bị từ chối');
   const l = await call('/auth/login', { method: 'POST', body: CLIENT });
-  assert.strictEqual(l.status, 403);
-  assert.strictEqual(l.body.code, 'PENDING');
+  assert.strictEqual(l.status, 401, 'chưa xác thực thì chưa có tài khoản');
 });
 
-test('TC-API-010 admin approves the account and the client can log in', async () => {
-  const a = await call('/auth/users/' + CLIENT.username, { method: 'PATCH', token: adminToken, body: { status: 'active' } });
-  assert.strictEqual(a.status, 200);
+test('TC-API-010 admin creates a client account, client logs in and adds a phone', async () => {
+  const a = await call('/auth/users', { method: 'POST', token: adminToken, body: { ...CLIENT, role: 'client' } });
+  assert.strictEqual(a.status, 201);
   const l = await call('/auth/login', { method: 'POST', body: CLIENT });
   assert.strictEqual(l.status, 200);
   assert.strictEqual(l.body.user.role, 'client');
   clientToken = l.body.token;
+  const p = await call('/auth/me', { method: 'PATCH', token: clientToken, body: { phone: CLIENT.phone } });
+  assert.strictEqual(p.status, 200);
 });
 
 test('TC-API-011 client cannot use admin endpoints', async () => {
@@ -146,8 +152,8 @@ test('TC-API-013 invalid card UID is rejected', async () => {
 });
 
 // ---------------- Quên mật khẩu ----------------
-test('TC-API-018 registration requires an email or phone number', async () => {
-  const r = await call('/auth/register', { method: 'POST', body: { username: 'tc_nocontact_' + RUN, password: 'Test@123', fullName: 'X' } });
+test('TC-API-018 registration requires an email; unknown contact is reported', async () => {
+  const r = await call('/auth/register/start', { method: 'POST', body: { username: 'tc_nocontact_' + RUN, password: 'Test@123', fullName: 'X' } });
   assert.strictEqual(r.status, 400);
   const f = await call('/auth/forgot', { method: 'POST', body: { contact: '0999' + String(Date.now()).slice(-6) } });
   assert.strictEqual(f.status, 404, 'email/SĐT không thuộc tài khoản nào phải báo rõ');
@@ -184,9 +190,14 @@ test('TC-API-020 client only sees their own commands and card events', async () 
 });
 
 test('TC-API-021 parking reservation: book, overlap rejected, cancel', async () => {
-  const start = Date.now() + 13 * 86400000 + Math.floor(Math.random() * 3600000); // xa trong tương lai để không đụng lịch thật
-  const body = { startAt: start, endAt: start + 3600000, plate: '59A-TEST' };
-  const a = await call('/reservations', { method: 'POST', token: clientToken, body });
+  // Thử vài khung giờ xa trong tương lai (tránh trùng lịch thật của người dùng)
+  let start, body, a;
+  for (let i = 0; i < 6; i++) {
+    start = Date.now() + (6 + i) * 86400000 + Math.floor(Math.random() * 6) * 3600000;
+    body = { slot: i % 2 ? 'P2' : 'P1', startAt: start, endAt: start + 3600000, plate: '59A-TEST' };
+    a = await call('/reservations', { method: 'POST', token: clientToken, body });
+    if (a.status === 201) break;
+  }
   assert.strictEqual(a.status, 201);
   const b = await call('/reservations', { method: 'POST', token: adminToken, body: { ...body, startAt: start + 1800000, endAt: start + 5400000 } });
   assert.strictEqual(b.status, 409, 'trùng giờ phải bị từ chối');
@@ -224,6 +235,111 @@ test('TC-API-024 only admin can change the garage address shown on the map', asy
 });
 
 // ---------------- Khoá tài khoản ----------------
+// ---------------- Gửi xe, thu phí, mã QR cổng, khoá thẻ, đặt cọc, ảnh đại diện ----------------
+test('TC-API-025 parking: pricing and my ticket are available to a client', async () => {
+  const pr = await call('/parking/pricing', { token: clientToken });
+  assert.strictEqual(pr.status, 200);
+  assert.strictEqual(typeof pr.body.data.firstPrice, 'number');
+  const me = await call('/parking/me', { token: clientToken });
+  assert.strictEqual(me.status, 200);
+  assert.ok(Array.isArray(me.body.active) && me.body.payment && me.body.payment.accountNo);
+  const adm = await call('/parking/sessions', { token: clientToken });
+  assert.strictEqual(adm.status, 403, 'chỉ admin xem được danh sách xe trong bãi');
+});
+
+test('TC-API-026 gate QR code: wrong or malformed code is rejected', async () => {
+  const a = await call('/parking/gate', { method: 'POST', token: clientToken, body: { code: '12' } });
+  assert.strictEqual(a.status, 400);
+  const b = await call('/parking/gate', { method: 'POST', token: clientToken, body: { code: '000000' } });
+  assert.ok([400, 429].includes(b.status), 'mã cổng sai phải bị từ chối');
+});
+
+test('TC-API-027 card scan: entry assigns a slot, exit within free minutes opens', { skip: !DEVICE_KEY && 'đặt DEVICE_KEY để chạy' }, async () => {
+  const h = { 'X-Device-Key': DEVICE_KEY };
+  const st = await call('/devices/esp32/state', { token: adminToken });
+  const s = st.body.state || {};
+  if (s.slot === true && s.slot2 === true) return; // bãi thật đang đầy -> không thử được
+  const inn = await call('/ingest/scan', { method: 'POST', headers: h, body: { uid: TEST_UID } });
+  assert.strictEqual(inn.status, 200);
+  if (inn.body.act === 'deny' && /VUI LONG DOI|BAI DAY|DA DUOC DAT/.test(inn.body.l1)) return; // bãi thật đang bận -> không thử được lúc này
+  assert.strictEqual(inn.body.act, 'open');
+  assert.ok(['P1', 'P2'].includes(inn.body.slot), 'xe vào phải được chỉ định chỗ');
+  const me = await call('/parking/me', { token: clientToken });
+  assert.strictEqual(me.body.active.length, 1);
+  assert.strictEqual(me.body.active[0].slot, inn.body.slot);
+  const out = await call('/ingest/scan', { method: 'POST', headers: h, body: { uid: TEST_UID } });
+  const pr = (await call('/parking/pricing', { token: adminToken })).body.data;
+  if (!pr.enabled || pr.freeMinutes > 0) {
+    assert.strictEqual(out.body.act, 'open', 'ra trong thời gian miễn phí thì mở cổng');
+    assert.match(out.body.l1, /TAM BIET/);
+  } else {
+    // Bảng giá không có phút miễn phí -> chưa trả tiền thì KHÔNG mở cổng
+    assert.strictEqual(out.body.act, 'deny');
+    assert.match(out.body.l1, /PHI/);
+    const list = await call('/parking/sessions', { token: adminToken });
+    const mine = list.body.data.find((x) => x.code === me.body.active[0].code);
+    await call(`/parking/sessions/${mine.id}/release`, { method: 'POST', token: adminToken, body: { mode: 'waive' } }); // dọn, không mở cổng
+  }
+});
+
+test('TC-API-028 owner locks their card: scan is denied, unlock restores', { skip: !DEVICE_KEY && 'đặt DEVICE_KEY để chạy' }, async () => {
+  const mine = await call('/cards', { token: clientToken });
+  const card = mine.body.data.find((c) => c.uid === TEST_UID);
+  const lock = await call(`/cards/${card.id}/lock`, { method: 'POST', token: clientToken, body: { locked: true } });
+  assert.strictEqual(lock.status, 200);
+  const scan = await call('/ingest/scan', { method: 'POST', headers: { 'X-Device-Key': DEVICE_KEY }, body: { uid: TEST_UID } });
+  assert.strictEqual(scan.body.act, 'deny');
+  assert.match(scan.body.l1, /KHOA/);
+  const un = await call(`/cards/${card.id}/lock`, { method: 'POST', token: clientToken, body: { locked: false } });
+  assert.strictEqual(un.status, 200);
+});
+
+test('TC-API-029 booking longer than 24h needs a deposit and blocks overlapping bookings', async () => {
+  const start = Date.now() + 11 * 86400000 + Math.floor(Math.random() * 3600000);
+  const body = { slot: 'P2', startAt: start, endAt: start + 30 * 3600000, plate: '59A-DEPO' };
+  const a = await call('/reservations', { method: 'POST', token: clientToken, body });
+  assert.strictEqual(a.status, 201);
+  assert.strictEqual(a.body.status, 'pending', 'giữ chỗ > 24h phải chờ đặt cọc');
+  assert.ok(a.body.deposit.amount >= 10000 && /^SG/.test(a.body.deposit.code) && a.body.deposit.qr);
+  const clash = await call('/reservations', { method: 'POST', token: adminToken, body: { ...body, startAt: start + 3600000, endAt: start + 7200000 } });
+  assert.strictEqual(clash.status, 409, 'lượt đang chờ cọc vẫn giữ chỗ, không ai đặt đè được');
+  const d = await call('/reservations/' + a.body.id, { method: 'DELETE', token: clientToken });
+  assert.strictEqual(d.status, 200);
+});
+
+test('TC-API-030 avatar: invalid image rejected, valid image saved and removed', async () => {
+  const bad = await call('/auth/me/avatar', { method: 'PUT', token: clientToken, body: { image: 'http://x/y.png' } });
+  assert.strictEqual(bad.status, 400);
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const ok = await call('/auth/me/avatar', { method: 'PUT', token: clientToken, body: { image: png } });
+  assert.strictEqual(ok.status, 200);
+  const me = await call('/auth/me', { token: clientToken });
+  assert.strictEqual(me.body.user.avatar, png);
+  const del = await call('/auth/me/avatar', { method: 'DELETE', token: clientToken });
+  assert.strictEqual(del.status, 200);
+});
+
+test('TC-API-031 payment history: client sees own payments, only admin sees all receipts', async () => {
+  const me = await call('/parking/payments/me', { token: clientToken });
+  assert.strictEqual(me.status, 200);
+  assert.ok(Array.isArray(me.body.data) && typeof me.body.total === 'number');
+  const all = await call('/parking/payments', { token: clientToken });
+  assert.strictEqual(all.status, 403, 'người dùng không xem được lịch sử nhận tiền của bãi');
+  const adm = await call('/parking/payments?days=7', { token: adminToken });
+  assert.strictEqual(adm.status, 200);
+  assert.ok(['today', 'week', 'month'].every((k) => typeof adm.body.summary[k] === 'number'));
+});
+
+test('TC-API-032 admin overview statistics: daily entries/revenue and totals are admin-only', async () => {
+  const c = await call('/parking/stats?days=7', { token: clientToken });
+  assert.strictEqual(c.status, 403);
+  const a = await call('/parking/stats?days=7', { token: adminToken });
+  assert.strictEqual(a.status, 200);
+  assert.strictEqual(a.body.daily.length, 7, 'đủ 7 ngày, kể cả ngày không có lượt');
+  assert.strictEqual(a.body.byHour.length, 24);
+  assert.ok(['revenueToday', 'revenueMonth', 'revenueAll', 'parkedNow', 'entriesToday'].every((k) => typeof a.body.totals[k] === 'number'));
+});
+
 test('TC-API-014 locked account loses access immediately', async () => {
   const k = await call('/auth/users/' + CLIENT.username, { method: 'PATCH', token: adminToken, body: { status: 'disabled' } });
   assert.strictEqual(k.status, 200);

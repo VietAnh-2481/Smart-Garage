@@ -5,11 +5,15 @@
 //        Trống (viền xanh) · Có xe (vẽ ô tô) · Đã giữ chỗ (sọc) · Đang chọn (sáng)
 //      Trạng thái ô tính theo khung giờ đã chọn: lịch giữ chỗ trùng giờ + cảm biến thật (nếu đặt ngay)
 //   3. Nhập biển số → Giữ chỗ.  Bên dưới: danh sách lịch giữ chỗ (huỷ được lượt của mình)
+//   Giữ chỗ trên 24 giờ: phải ĐẶT CỌC (quét QR chuyển khoản) trong 30 phút, quá hạn lượt đặt tự huỷ.
+//   Không đặt đè: ô đã có người giữ (kể cả đang chờ cọc) trong khung giờ đó thì không chọn được.
 // =====================================================================
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { Button, Card, Hint, Tag } from '../components/ui';
-import { DateTimeWheel, Wheel, describeAt, describeLeft } from '../components/WheelPicker';
+import { describeAt, describeLeft } from '../components/WheelPicker';
+import SlotTimePicker from '../components/SlotTimePicker';
 import { colors } from '../theme';
 
 const NATIVE = Platform.OS !== 'web';
@@ -17,7 +21,15 @@ const DURATIONS = [
   { label: '30 phút', value: 30 }, { label: '1 giờ', value: 60 }, { label: '1 giờ 30', value: 90 },
   { label: '2 giờ', value: 120 }, { label: '3 giờ', value: 180 }, { label: '4 giờ', value: 240 },
   { label: '6 giờ', value: 360 }, { label: '8 giờ', value: 480 }, { label: '12 giờ', value: 720 }, { label: '24 giờ', value: 1440 },
+  // Trên 24 giờ: cần đặt cọc
+  { label: '1 ngày 12 giờ', value: 2160 }, { label: '2 ngày', value: 2880 }, { label: '3 ngày', value: 4320 },
+  { label: '5 ngày', value: 7200 }, { label: '7 ngày', value: 10080 },
 ];
+const vnd = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
+// Giờ kết thúc: cùng ngày chỉ ghi giờ, khác ngày ghi thêm ngày/tháng
+const endText = (start, end) => (new Date(start).toDateString() === new Date(end).toDateString() ? hhmmOf(end)
+  : new Date(end).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }));
+function hhmmOf(d) { return new Date(d).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }); }
 const QUICK = [
   { label: 'Ngay bây giờ', min: 0 }, { label: '+1 giờ', min: 60 }, { label: 'Tối nay 18:00', at: 18 }, { label: 'Sáng mai 7:00', at: 7, tomorrow: true },
 ];
@@ -37,6 +49,10 @@ const STATE = {
 
 export default function BookingScreen({ device }) {
   const [list, setList] = useState([]);
+  const [rules, setRules] = useState(null);   // quy định đặt cọc từ máy chủ
+  const [pay, setPay] = useState(null);       // tài khoản nhận tiền
+  const [pricing, setPricing] = useState(null); // bảng giá -> phí ước tính khi chọn giờ
+  const admin = device.user?.role === 'admin';
   const [loaded, setLoaded] = useState(false);
   const [start, setStart] = useState(nextQuarter);
   const [dur, setDur] = useState(120);
@@ -49,9 +65,11 @@ export default function BookingScreen({ device }) {
 
   const load = useCallback(() => {
     if (!device.api) { setLoaded(true); return; }
-    device.api('/reservations').then((r) => setList(r.data || [])).catch((e) => setMsg({ ok: false, text: e.message })).finally(() => setLoaded(true));
+    device.api('/reservations').then((r) => { setList(r.data || []); setRules(r.rules || null); setPay(r.payment || null); })
+      .catch((e) => setMsg({ ok: false, text: e.message })).finally(() => setLoaded(true));
   }, [device.api]);
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { if (device.api) device.api('/parking/pricing').then((r) => setPricing(r.data)).catch(() => {}); }, [device.api]);
 
   if (!device.api) {
     return <Card title="Bãi đỗ & đặt chỗ"><Hint>Cần đăng nhập chế độ Cloud để đặt lịch giữ chỗ.</Hint></Card>;
@@ -76,6 +94,7 @@ export default function BookingScreen({ device }) {
   const freeNow = slots.filter((sl) => sensor[sl] === false).length;
   const freeInWindow = slots.filter((sl) => cells[sl].key === 'free').length;
   const selOk = sel && cells[sel]?.key === 'free';
+  const needDeposit = !!rules?.depositOn && !admin && dur > (rules?.depositOverHours || 24) * 60;
 
   const book = async () => {
     setMsg(null);
@@ -84,8 +103,10 @@ export default function BookingScreen({ device }) {
     if (start.getTime() < Date.now() - 60000) return setMsg({ ok: false, text: 'Giờ bắt đầu đã qua' });
     setBusy(true);
     try {
-      await device.api('/reservations', { method: 'POST', body: { slot: sel, startAt: start.toISOString(), endAt: end.toISOString(), plate: plate.trim() } });
-      setMsg({ ok: true, text: `Đã giữ chỗ ${sel} · ${describeAt(start)} → ${hhmm(end)}` });
+      const r = await device.api('/reservations', { method: 'POST', body: { slot: sel, startAt: start.toISOString(), endAt: end.toISOString(), plate: plate.trim() } });
+      setMsg(r.status === 'pending'
+        ? { ok: true, text: `Đã giữ tạm chỗ ${sel}. Đặt cọc ${vnd(r.deposit.amount)} trong ${rules?.depositMinutes || 30} phút (mã QR ở danh sách bên dưới), quá hạn lượt đặt tự huỷ.` }
+        : { ok: true, text: `Đã giữ chỗ ${sel} · ${describeAt(start)} → ${endText(start, end)}` });
       setSel(null);
       load();
     } catch (e) {
@@ -95,7 +116,15 @@ export default function BookingScreen({ device }) {
     }
   };
   const cancel = async (r) => {
-    try { await device.api('/reservations/' + r.id, { method: 'DELETE' }); load(); } catch (e) { setMsg({ ok: false, text: e.message }); }
+    try {
+      const res = await device.api('/reservations/' + r.id, { method: 'DELETE' });
+      if (res.message) setMsg({ ok: true, text: res.message });
+      load();
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+  };
+  const confirmDeposit = async (r) => {
+    try { await device.api(`/reservations/${r.id}/deposit-confirm`, { method: 'POST', body: {} }); setMsg({ ok: true, text: `Đã xác nhận tiền cọc lượt ${r.slot}` }); load(); }
+    catch (e) { setMsg({ ok: false, text: e.message }); }
   };
   const quick = (q) => {
     if (q.at !== undefined) {
@@ -110,24 +139,15 @@ export default function BookingScreen({ device }) {
   // ---------- Khối chọn giờ (suất chiếu) ----------
   const timePanel = (
     <Card title="1 · Chọn khung giờ">
-      <View style={st.chips}>
-        {QUICK.map((q) => (
-          <Pressable key={q.label} onPress={() => quick(q)} style={({ hovered }) => [st.chip, hovered && { backgroundColor: colors.hover }]}>
-            <Text style={st.chipText}>{q.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-      <Text style={st.label}>Bắt đầu</Text>
-      <DateTimeWheel value={start} onChange={(d) => { setStart(d); setSel(null); }} days={14} />
-      <Text style={st.label}>Giữ trong</Text>
-      <View style={st.durFrame}>
-        <View pointerEvents="none" style={st.durBand} />
-        <Wheel items={DURATIONS} value={dur} onChange={(v) => { setDur(v); setSel(null); }} width={160} />
-      </View>
-      <View style={st.window}>
-        <Text style={st.windowLabel}>Khung giờ</Text>
-        <Text style={st.windowTime}>{describeAt(start)} → {hhmm(end)}</Text>
-        <Text style={[st.windowFree, { color: freeInWindow ? colors.green : colors.red }]}>
+      <SlotTimePicker start={start} onStart={(d) => { setStart(d); setSel(null); }} dur={dur} onDur={(v) => { setDur(v); setSel(null); }}
+        durations={DURATIONS} depositOverMin={(rules?.depositOverHours || 24) * 60} pricing={pricing} />
+      {needDeposit ? (
+        <View style={st.depNote}>
+          <Text style={st.depNoteText}>Giữ chỗ trên {rules.depositOverHours} giờ cần đặt cọc {rules.depositPercent}% phí ước tính, chuyển trong {rules.depositMinutes} phút. Tiền cọc được trừ vào phí khi xe tới; huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.</Text>
+        </View>
+      ) : null}
+      <View style={[st.window, { marginTop: 10 }]}>
+        <Text style={[st.windowFree, { color: freeInWindow ? colors.green : colors.red, marginTop: 0 }]}>
           {freeInWindow ? `Còn ${freeInWindow}/${slots.length} chỗ trống trong khung giờ này` : 'Hết chỗ trong khung giờ này — thử giờ khác'}
         </Text>
       </View>
@@ -198,14 +218,14 @@ export default function BookingScreen({ device }) {
         </View>
         <View style={{ flex: 1, padding: 14 }}>
           <Text style={st.ticketLabel}>THỜI GIAN</Text>
-          <Text style={st.ticketTime}>{describeAt(start)} → {hhmm(end)}</Text>
+          <Text style={st.ticketTime}>{describeAt(start)} → {endText(start, end)}</Text>
           <Text style={[st.ticketLabel, { marginTop: 8 }]}>BIỂN SỐ</Text>
           <TextInput value={plate} onChangeText={(v) => setPlate(v.toUpperCase())} placeholder="VD: 59A-123.45" placeholderTextColor={colors.faint}
             autoCapitalize="characters" maxLength={15} style={st.plate} />
         </View>
       </View>
       {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginBottom: 10 }}>{msg.text}</Text> : null}
-      <Button title={sel ? `Giữ chỗ ${sel}` : 'Chọn một ô trên sơ đồ'} variant="primary" onPress={book} loading={busy} disabled={!selOk} />
+      <Button title={sel ? (needDeposit ? `Giữ chỗ ${sel} & đặt cọc` : `Giữ chỗ ${sel}`) : 'Chọn một ô trên sơ đồ'} variant="primary" onPress={book} loading={busy} disabled={!selOk} />
     </Card>
   );
 
@@ -217,7 +237,7 @@ export default function BookingScreen({ device }) {
           <View style={{ flex: 1 }}>{mapPanel}{ticket}</View>
         </View>
       ) : (
-        <View>{mapPanel}{timePanel}{ticket}</View>
+        <View>{timePanel}{mapPanel}{ticket}</View>
       )}
 
       <Card title="Lịch giữ chỗ sắp tới" right={<Tag text={list.length + ' LƯỢT'} on={list.length > 0} />}>
@@ -227,10 +247,12 @@ export default function BookingScreen({ device }) {
             <View style={st.slotBadge}><Text style={st.slotBadgeText}>{r.slot || 'P1'}</Text></View>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={st.itemTime}>{describeAt(r.startAt)} → {hhmm(r.endAt)}</Text>
-                {r.ongoing ? <Tag text="ĐANG GIỮ" /> : null}
+                <Text style={st.itemTime}>{describeAt(r.startAt)} → {endText(r.startAt, r.endAt)}</Text>
+                {r.status === 'pending' ? <Tag text="CHỜ CỌC" danger /> : r.ongoing ? <Tag text="ĐANG GIỮ" /> : null}
+                {r.status === 'active' && r.deposit ? <Tag text={'ĐÃ CỌC ' + vnd(r.deposit.paid)} /> : null}
               </View>
               <Text style={st.itemWho}>{r.mine ? 'Bạn' : r.who}{r.plate ? ' · ' + r.plate : ''}{!r.ongoing ? ' · ' + describeLeft(r.startAt) : ''}</Text>
+              {r.status === 'pending' && r.deposit && (r.mine || admin) ? <DepositBox r={r} pay={pay} admin={admin} onConfirm={() => confirmDeposit(r)} /> : null}
             </View>
             {r.mine || device.user?.role === 'admin' ? (
               <Pressable onPress={() => cancel(r)} style={st.cancel}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Huỷ</Text></Pressable>
@@ -238,6 +260,32 @@ export default function BookingScreen({ device }) {
           </View>
         ))}
       </Card>
+    </View>
+  );
+}
+
+// Khung đặt cọc: QR có sẵn số tiền + nội dung, đếm ngược hạn chuyển
+function DepositBox({ r, pay, admin, onConfirm }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const left = Math.max(0, new Date(r.deposit.dueAt).getTime() - now);
+  const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
+  const remain = r.deposit.amount - r.deposit.paid;
+  return (
+    <View style={st.depBox}>
+      {r.deposit.qr ? <View style={st.depQr}><QRCode value={r.deposit.qr} size={150} quietZone={8} color="#0E1A2E" backgroundColor="#FFFFFF" /></View> : null}
+      <View style={{ flex: 1, minWidth: 180, gap: 4 }}>
+        <Text style={st.depAmount}>Cọc {vnd(remain)}</Text>
+        <Text style={st.depLine}>Nội dung CK: <Text style={{ fontWeight: '900', color: colors.accent }}>{r.deposit.content || r.deposit.code}</Text></Text>
+        {pay ? <Text style={st.depLine}>{pay.bankLabel} · {pay.accountName} · {pay.accountNo}</Text> : null}
+        <Text style={[st.depLine, { color: left < 5 * 60000 ? colors.red : colors.orange, fontWeight: '800' }]}>
+          {left > 0 ? `Còn ${mm}:${String(ss).padStart(2, '0')} để đặt cọc` : 'Đã quá hạn — lượt đặt sẽ bị huỷ'}
+        </Text>
+        <Text style={[st.depLine, { color: colors.faint }]}>{pay?.autoConfirm ? 'Chuyển xong hệ thống tự xác nhận.' : 'Chuyển xong quản trị viên xác nhận.'}</Text>
+        {admin ? (
+          <Pressable onPress={onConfirm} style={st.depBtn}><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Xác nhận đã nhận cọc</Text></Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -358,5 +406,12 @@ const st = {
   slotBadgeText: { color: colors.goldLight, fontWeight: '900', fontSize: 13 },
   itemTime: { color: colors.text, fontSize: 14.5, fontWeight: '700' },
   itemWho: { color: colors.muted, fontSize: 12.5, marginTop: 3 },
+  depNote: { backgroundColor: colors.orangeSoft, borderRadius: 12, padding: 12, marginTop: 10 },
+  depNoteText: { color: colors.orange, fontWeight: '700', fontSize: 12.5, lineHeight: 18 },
+  depBox: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  depQr: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 4, alignSelf: 'flex-start' },
+  depAmount: { color: colors.text, fontWeight: '900', fontSize: 18 },
+  depLine: { color: colors.muted, fontSize: 12.5 },
+  depBtn: { alignSelf: 'flex-start', backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, marginTop: 4 },
   cancel: { backgroundColor: colors.redSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
 };

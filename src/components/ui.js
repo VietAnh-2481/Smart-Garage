@@ -5,6 +5,8 @@
 //   Button   : primary (màu nhấn) · normal (viền) · danger (chữ đỏ); nhún nhẹ khi bấm
 //   Hint     : 1 dòng gợi ý ngắn
 //   isAdmin  : người đang dùng có quyền xem chi tiết kỹ thuật không
+//   ShowMore : danh sách dài chỉ hiện vài dòng đầu + nút "Xem thêm (n)" / "Thu gọn"
+//   DayGroups: nhật ký gom theo NGÀY (Hôm nay / Hôm qua / Thứ Hai 30/11), bấm tiêu đề để mở / thu gọn
 // =====================================================================
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, LayoutAnimation, Platform, Pressable, StyleSheet, Switch, Text, UIManager, View } from 'react-native';
@@ -120,6 +122,89 @@ export function FlipPill({ open }) {
 }
 
 // 1 dòng gợi ý thao tác ngắn
+// Danh sách dài: hiện `initial` dòng đầu, mỗi lần "Xem thêm" mở thêm `step` dòng, "Thu gọn" về như cũ.
+//   render(item, index, shownList) -> phần tử của từng dòng (nhớ đặt key)
+export function ShowMore({ items, initial = 6, step = 10, render, style }) {
+  const [n, setN] = useState(initial);
+  const list = items || [];
+  const shown = list.slice(0, n);
+  const anim = () => { if (NATIVE) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut); };
+  return (
+    <View style={style}>
+      {shown.map((it, i) => render(it, i, shown))}
+      {list.length > initial ? (
+        <View style={styles.moreRow}>
+          {n < list.length ? (
+            <Pressable onPress={() => { anim(); setN(n + step); }} hitSlop={6} style={({ hovered }) => [styles.moreBtn, hovered && { backgroundColor: colors.hover }]}>
+              <Text style={styles.moreText}>{tr('Xem thêm')} ({list.length - n}) ▾</Text>
+            </Pressable>
+          ) : null}
+          {n > initial ? (
+            <Pressable onPress={() => { anim(); setN(initial); }} hitSlop={6} style={({ hovered }) => [styles.moreBtn, hovered && { backgroundColor: colors.hover }]}>
+              <Text style={[styles.moreText, { color: colors.muted }]}>{tr('Thu gọn')} ▴</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+// ---- Nhật ký gom theo ngày ----
+const WEEKDAY = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+const vnDate = (d) => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }); // "2026-12-02"
+// ts dạng "2026-12-02 08:15:00" (giờ VN từ máy chủ) hoặc ISO -> "2026-12-02"
+const dayOf = (ts) => (typeof ts === 'string' && /^\d{4}-\d{2}-\d{2} /.test(ts) ? ts.slice(0, 10) : vnDate(new Date(ts)));
+function dayLabel(key) {
+  const today = vnDate(new Date());
+  const yest = vnDate(new Date(Date.now() - 86400000));
+  if (key === today) return tr('Hôm nay');
+  if (key === yest) return tr('Hôm qua');
+  const [y, m, d] = key.split('-').map(Number);
+  const wd = WEEKDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${wd}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}${y !== new Date().getFullYear() ? '/' + y : ''}`;
+}
+
+//   items đã sắp mới nhất trước; getTs(item) -> thời gian; render(item, i, shown) -> 1 dòng
+//   alertOf(item) (tuỳ chọn) -> true nếu là sự kiện cần chú ý (đếm và tô đỏ trên tiêu đề ngày)
+export function DayGroups({ items, getTs = (x) => x.ts, render, initial = 5, alertOf, emptyText }) {
+  const [open, setOpen] = useState({});
+  const groups = [];
+  for (const it of items || []) {
+    const k = dayOf(getTs(it));
+    const g = groups[groups.length - 1];
+    if (g && g.key === k) g.items.push(it); else groups.push({ key: k, items: [it] });
+  }
+  if (!groups.length) return emptyText ? <Text style={styles.muted}>{emptyText}</Text> : null;
+  const toggle = (k, cur) => {
+    if (NATIVE) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setOpen((o) => ({ ...o, [k]: !cur }));
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      {groups.map((g, gi) => {
+        const isOpen = open[g.key] ?? gi === 0; // ngày mới nhất mở sẵn
+        const alerts = alertOf ? g.items.filter(alertOf).length : 0;
+        return (
+          <View key={g.key} style={[styles.dayBox, isOpen && styles.dayBoxOpen]}>
+            <Pressable onPress={() => toggle(g.key, isOpen)} style={({ hovered }) => [styles.dayHead, hovered && { backgroundColor: colors.hover }]}>
+              <Text style={styles.dayChev}>{isOpen ? '▾' : '▸'}</Text>
+              <Text style={styles.dayTitle}>{dayLabel(g.key)}</Text>
+              {alerts ? <View style={[styles.dayCount, { backgroundColor: colors.redSoft }]}><Text style={[styles.dayCountText, { color: colors.red }]}>{alerts} cảnh báo</Text></View> : null}
+              <View style={styles.dayCount}><Text style={styles.dayCountText}>{g.items.length}</Text></View>
+            </Pressable>
+            {isOpen ? (
+              <View style={{ paddingHorizontal: 12, paddingBottom: 10 }}>
+                <ShowMore key={g.key} items={g.items} initial={initial} render={render} />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 export function Hint({ children, style }) {
   return <Text style={[styles.hint, style]}>{children}</Text>;
 }
@@ -221,6 +306,16 @@ export function Toggle({ value, onValueChange, disabled }) {
 }
 
 export const styles = StyleSheet.create({
+  dayBox: { borderWidth: 1, borderColor: colors.line, borderRadius: 14, backgroundColor: colors.surface, overflow: 'hidden' },
+  dayBoxOpen: { borderColor: colors.accentLine },
+  dayHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11 },
+  dayChev: { color: colors.accent, fontSize: 13, width: 14 },
+  dayTitle: { flex: 1, color: colors.text, fontWeight: '800', fontSize: 14 },
+  dayCount: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: colors.accentSoft },
+  dayCountText: { color: colors.accent, fontWeight: '800', fontSize: 11.5 },
+  moreRow: { flexDirection: 'row', justifyContent: 'center', gap: 10, marginTop: 10 },
+  moreBtn: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8, backgroundColor: colors.surface },
+  moreText: { color: colors.accent, fontWeight: '800', fontSize: 13 },
   hoverShadow: { shadowColor: '#0E1A2E', shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 12 }, elevation: 8 },
   shine: { position: 'absolute', top: -60, bottom: -60, width: 70, backgroundColor: 'rgba(255,255,255,0.22)' },
   card: {

@@ -26,7 +26,7 @@ function normalizeUid(v) {
 const cleanLabel = (v) => (typeof v === 'string' ? v.trim().slice(0, 40) : '') || null;
 const isAdmin = (req) => req.user.role === 'admin';
 
-const CARD_COLUMNS = `c.id, c.uid, c.label, c.status,
+const CARD_COLUMNS = `c.id, c.uid, c.label, c.status, c.locked,
   u.username AS "ownerUsername", u.full_name AS "ownerName", u.status AS "ownerStatus",
   to_char(c.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') AS "createdAt",
   (SELECT to_char(MAX(e.ts) AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD HH24:MI') FROM events e WHERE e.uid = c.uid AND e.type = 'RFID') AS "lastUsed"`;
@@ -136,6 +136,19 @@ router.delete('/:id', async (req, res) => {
   }
   await query('DELETE FROM cards WHERE id = $1', [card.id]);
   res.json({ ok: true, device: card.status === 'active' ? await syncCardsToDevice() : undefined });
+});
+
+// POST /api/v1/cards/:id/lock  {"locked":true|false} — CHỦ THẺ (hoặc admin) khoá / mở khoá thẻ
+//   Quên thẻ, mất thẻ -> khoá ngay: ai nhặt được cũng không quẹt mở cổng được; chủ thẻ ra vào bằng mã QR.
+router.post('/:id/lock', async (req, res) => {
+  const [card] = await query('SELECT * FROM cards WHERE id = $1', [parseInt(req.params.id, 10) || 0]);
+  if (!card) return res.status(404).json({ ok: false, error: 'Không tìm thấy thẻ' });
+  if (!isAdmin(req) && card.owner_id !== req.user.id) return res.status(403).json({ ok: false, error: 'Bạn chỉ khoá được thẻ của mình' });
+  const locked = !!(req.body && req.body.locked);
+  await query('UPDATE cards SET locked = $2 WHERE id = $1', [card.id, locked]);
+  await query('INSERT INTO events (type, msg, uid) VALUES ($1, $2, $3)',
+    ['RFID', `${req.user.username} ${locked ? 'KHOÁ' : 'mở khoá'} thẻ ${card.label || card.uid}`, card.uid]);
+  res.json({ ok: true, locked, device: card.status === 'active' ? await syncCardsToDevice() : undefined });
 });
 
 // POST /api/v1/cards/sync  (admin) — gửi lại danh sách thẻ xuống ESP32

@@ -1,7 +1,7 @@
 // Tab "Cài đặt": chọn chế độ (Cloud / MQTT trực tiếp), tài khoản, cấu hình broker, nhật ký
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, Text, TextInput, View } from 'react-native';
-import { Button, Card, Hint, isAdmin, Row, Segmented, Tag, Toggle, styles } from '../components/ui';
+import { Button, Card, Hint, isAdmin, Row, Segmented, ShowMore, Tag, Toggle, styles } from '../components/ui';
 import { validateSettings } from '../services/validators';
 import { ConnState } from '../services/mqttService';
 import { DEFAULT_SETTINGS } from '../config';
@@ -432,7 +432,7 @@ function LogsCard({ device }) {
         {device.logs.length === 0 ? (
           <Text style={styles.muted}>Chưa có sự kiện.</Text>
         ) : (
-          device.logs.map((l) => (
+          <ShowMore items={device.logs} initial={8} render={(l) => (
             <View key={l.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }}>
               <Text style={{ color: colors.faint, fontSize: 12, width: 62 }}>{l.time}</Text>
               <View style={{ flex: 1 }}>
@@ -440,7 +440,7 @@ function LogsCard({ device }) {
                 <Text style={{ color: colors.text, fontSize: 13 }}>{l.msg}</Text>
               </View>
             </View>
-          ))
+          )} />
         )}
         <View style={{ height: 10 }} />
         <Button title="Xoá nhật ký" onPress={device.clearLogs} disabled={!device.logs.length} />

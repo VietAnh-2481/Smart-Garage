@@ -1,7 +1,7 @@
 // =====================================================================
 // Icons.js — Bộ biểu tượng vẽ bằng khối (không cần thư viện icon, chạy cả web lẫn điện thoại)
 //   HomeIcon (ngôi nhà) · ParkingIcon (chữ P trong ô) · BellIcon (chuông)
-//   PinIcon (ghim vị trí bản đồ) · UserIcon (người đại diện kiểu Facebook)
+//   PinIcon (ghim vị trí bản đồ) · UserIcon (người đại diện kiểu Facebook) · WalletIcon (ví — thanh toán)
 // =====================================================================
 import React from 'react';
 import { Text, View } from 'react-native';
@@ -108,6 +108,22 @@ export function CalendarIcon({ size = 22, color = '#fff', mark = '#D4B066' }) {
             <View key={i} style={{ width: size * 0.16, height: size * 0.12, borderRadius: 1.5, backgroundColor: i === 4 ? mark : color, opacity: i === 4 ? 1 : 0.55 }} />
           ))}
         </View>
+      </View>
+    </View>
+  );
+}
+
+// Ví tiền (thanh toán): nắp ví phía sau + thân ví viền + khoá ví có chấm tròn — cùng kiểu nét với các icon khác
+export function WalletIcon({ size = 22, color = '#fff' }) {
+  const s = size / 22;
+  return (
+    <View style={{ width: size, height: size }}>
+      <View style={{ position: 'absolute', top: 2.5 * s, left: 4 * s, width: 13 * s, height: 6 * s, borderTopLeftRadius: 3 * s, borderTopRightRadius: 3 * s,
+        borderWidth: 2 * s, borderBottomWidth: 0, borderColor: color, transform: [{ rotate: '-10deg' }] }} />
+      <View style={{ position: 'absolute', top: 6.5 * s, left: 1 * s, width: 19 * s, height: 13.5 * s, borderRadius: 3.5 * s, borderWidth: 2.2 * s, borderColor: color }} />
+      <View style={{ position: 'absolute', top: 10.5 * s, right: 0.5 * s, width: 8.5 * s, height: 5.5 * s, borderTopLeftRadius: 3 * s, borderBottomLeftRadius: 3 * s,
+        borderWidth: 2 * s, borderColor: color, alignItems: 'center', justifyContent: 'center' }}>
+        <View style={{ width: 2.4 * s, height: 2.4 * s, borderRadius: 2 * s, backgroundColor: color }} />
       </View>
     </View>
   );

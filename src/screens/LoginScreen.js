@@ -5,12 +5,12 @@
 //   - Tiện ích nổi bật · Quy trình 3 bước · Liên hệ · chân trang
 // Mục "Nhà phát triển" (đổi máy chủ / MQTT trực tiếp) bị ẩn: bấm giữ logo 3 giây để hiện.
 // =====================================================================
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, FadeIn, HoverLift, Segmented } from '../components/ui';
-import { forgotPassword, normalizeServerUrl, register, resetPassword, validateServerUrl } from '../services/apiService';
+import { forgotPassword, normalizeServerUrl, registerStart, registerVerify, resetPassword, validateServerUrl } from '../services/apiService';
 import { defaultServerUrl } from '../config';
 import { colors } from '../theme';
 import AdminContact, { ADMIN } from '../components/AdminContact';
@@ -57,7 +57,7 @@ export default function LoginScreen({ device, onModeChange }) {
     <View style={s.card}>
       <Text style={s.cardTitle}>{tab === 'register' ? tr('Tạo tài khoản mới') : tab === 'forgot' ? tr('Khôi phục mật khẩu') : tr('Chào mừng trở lại')}</Text>
       <Text style={[s.link, { marginBottom: 16 }]}>
-        {tab === 'register' ? tr('Gửi yêu cầu, quản trị viên duyệt xong là dùng được.') : tab === 'forgot' ? tr('Nhận mã 6 số qua email hoặc từ quản trị viên.') : tr('Đăng nhập để điều khiển nhà xe của bạn.')}
+        {tab === 'register' ? tr('Xác thực email bằng mã 6 số, quản trị viên duyệt xong là dùng được.') : tab === 'forgot' ? tr('Nhận mã 6 số qua email hoặc từ quản trị viên.') : tr('Đăng nhập để điều khiển nhà xe của bạn.')}
       </Text>
       {tab === 'forgot' ? (
         <Pressable onPress={() => { setTab('login'); setNotice(null); }} style={{ marginBottom: 14 }}>
@@ -295,19 +295,23 @@ function LoginForm({ device, initialUser, getServer, advancedOk, setNotice, onFo
   );
 }
 
+// Đăng ký 2 bước: (1) điền thông tin -> gửi mã về email  (2) nhập mã 6 số -> tạo tài khoản chờ admin duyệt
 function RegisterForm({ getServer, setNotice, onDone }) {
   const [f, setF] = useState({ fullName: '', username: '', email: '', phone: '', password: '', again: '', note: '' });
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
+  const [verify, setVerify] = useState(null); // { id, email } sau khi đã gửi mã
+  const [code, setCode] = useState('');
+  const [wait, setWait] = useState(0);        // đếm ngược gửi lại mã
   const set = (k) => (v) => { setF((o) => ({ ...o, [k]: v })); setErrors((e) => ({ ...e, [k]: undefined })); };
+  useEffect(() => { if (wait <= 0) return undefined; const t = setTimeout(() => setWait(wait - 1), 1000); return () => clearTimeout(t); }, [wait]);
 
-  const submit = async () => {
+  const sendCode = async () => {
     const errs = {};
     if (!f.fullName.trim()) errs.fullName = 'Nhập họ tên';
     if (!USERNAME_RE.test(f.username.trim())) errs.username = '3–30 ký tự, chỉ gồm chữ, số, dấu _';
-    if (f.email.trim() && !EMAIL_RE.test(f.email.trim())) errs.email = 'Email không hợp lệ';
+    if (!EMAIL_RE.test(f.email.trim())) errs.email = 'Nhập email thật để nhận mã xác thực';
     if (f.phone.trim() && !PHONE_RE.test(f.phone.replace(/[\s.-]/g, ''))) errs.phone = 'SĐT không hợp lệ (VD: 0912345678)';
-    if (!f.email.trim() && !f.phone.trim()) errs.email = 'Nhập email hoặc SĐT để lấy lại mật khẩu khi quên';
     if (f.password.length < 6) errs.password = 'Tối thiểu 6 ký tự';
     if (f.again !== f.password) errs.again = 'Mật khẩu nhập lại không khớp';
     setErrors(errs);
@@ -315,12 +319,14 @@ function RegisterForm({ getServer, setNotice, onDone }) {
     if (Object.keys(errs).length) return;
     setLoading(true);
     try {
-      const r = await register(getServer(), {
+      const r = await registerStart(getServer(), {
         username: f.username.trim(), password: f.password, fullName: f.fullName.trim(), note: f.note.trim(),
         email: f.email.trim(), phone: f.phone.trim(),
       });
-      setNotice({ ok: true, text: r.message || 'Đã gửi yêu cầu, chờ quản trị viên duyệt.' });
-      onDone(); // quay về tab Đăng nhập, giữ thông báo
+      setVerify({ id: r.verifyId, email: r.email });
+      setCode('');
+      setWait(60);
+      setNotice({ ok: true, text: `Đã gửi mã 6 số tới ${r.email} (hiệu lực 10 phút). Kiểm tra cả mục Spam.` });
     } catch (e) {
       setNotice({ ok: false, text: e.message });
     } finally {
@@ -328,16 +334,53 @@ function RegisterForm({ getServer, setNotice, onDone }) {
     }
   };
 
+  const confirm = async () => {
+    if (!/^\d{6}$/.test(code)) return setErrors({ code: 'Nhập đủ 6 số trong email' });
+    setLoading(true);
+    try {
+      const r = await registerVerify(getServer(), { verifyId: verify.id, code });
+      setNotice({ ok: true, text: r.message || 'Đã xác thực email, chờ quản trị viên duyệt.' });
+      setVerify(null);
+      onDone(); // quay về tab Đăng nhập, giữ thông báo
+    } catch (e) {
+      if (e.code === 'EXPIRED' || /hết hạn|quá 5 lần/.test(e.message)) setVerify((v) => v && { ...v, expired: true });
+      setNotice({ ok: false, text: e.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (verify) {
+    return (
+      <View>
+        <View style={{ backgroundColor: colors.accentSoft, borderRadius: 14, padding: 14, marginBottom: 12 }}>
+          <Text style={{ color: colors.accent, fontWeight: '900', fontSize: 15 }}>Bước 2/2 · Xác thực email</Text>
+          <Text style={{ color: colors.muted, fontSize: 13, marginTop: 4, lineHeight: 19 }}>Nhập mã 6 số vừa gửi tới {verify.email}. Xác thực xong, tài khoản chờ quản trị viên duyệt.</Text>
+        </View>
+        <Field label="Mã xác thực" value={code} onChangeText={(v) => { setCode(v.replace(/\D/g, '').slice(0, 6)); setErrors({}); }} error={errors.code}
+          placeholder="______" keyboardType="number-pad" maxLength={6} autoComplete="one-time-code" />
+        <Button title="Xác nhận & hoàn tất đăng ký" variant="primary" onPress={confirm} loading={loading} />
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
+          <Pressable onPress={() => setVerify(null)} hitSlop={8}><Text style={{ color: colors.muted, fontWeight: '700', fontSize: 13 }}>‹ Sửa thông tin</Text></Pressable>
+          <Pressable onPress={wait > 0 ? undefined : sendCode} hitSlop={8}>
+            <Text style={{ color: wait > 0 ? colors.faint : colors.accent, fontWeight: '800', fontSize: 13 }}>{wait > 0 ? `Gửi lại mã sau ${wait}s` : 'Gửi lại mã'}</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View>
       <Field label="Họ tên" value={f.fullName} onChangeText={set('fullName')} error={errors.fullName} placeholder="VD: Nguyễn Văn A" autoCapitalize="words" />
       <Field label={tr('Tên đăng nhập')} value={f.username} onChangeText={set('username')} error={errors.username} placeholder="VD: nguyenvana" />
-      <Field label="Email (để lấy lại mật khẩu)" value={f.email} onChangeText={set('email')} error={errors.email} placeholder="VD: ban@gmail.com" keyboardType="email-address" autoComplete="email" />
-      <Field label="Số điện thoại" value={f.phone} onChangeText={set('phone')} error={errors.phone} placeholder="VD: 0912345678" keyboardType="phone-pad" autoComplete="tel" />
+      <Field label="Email (nhận mã xác thực)" value={f.email} onChangeText={set('email')} error={errors.email} placeholder="VD: ban@gmail.com" keyboardType="email-address" autoComplete="email" />
+      <Field label="Số điện thoại (không bắt buộc)" value={f.phone} onChangeText={set('phone')} error={errors.phone} placeholder="VD: 0912345678" keyboardType="phone-pad" autoComplete="tel" />
       <Field label="Mật khẩu (≥ 6 ký tự)" value={f.password} onChangeText={set('password')} error={errors.password} secureTextEntry />
       <Field label="Nhập lại mật khẩu" value={f.again} onChangeText={set('again')} error={errors.again} secureTextEntry />
       <Field label="Lời nhắn cho quản trị viên (không bắt buộc)" value={f.note} onChangeText={set('note')} placeholder="VD: Em là người nhà, cần mở cửa gara" />
-      <Button title="Gửi yêu cầu đăng ký" variant="primary" onPress={submit} loading={loading} />
+      <Button title="Gửi mã xác thực về email" variant="primary" onPress={sendCode} loading={loading} />
+      <Text style={{ color: colors.faint, fontSize: 12, textAlign: 'center' }}>Bước 1/2 · Mã 6 số sẽ được gửi tới email của bạn</Text>
     </View>
   );
 }

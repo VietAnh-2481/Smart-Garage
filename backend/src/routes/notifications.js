@@ -50,6 +50,26 @@ async function buildNotifications(user) {
     items.push({ id: 'ev-' + e.id, ts: e.ts, category: m.category, level: m.level, title: m.title, body: e.msg, target: m.target });
   }
 
+  // 1b. Thông báo bãi xe do hệ thống tạo (chỉ định chỗ, đỗ sai chỗ, thanh toán...)
+  const nts = admin
+    ? await query(`SELECT id, ts, level, title, body, target FROM notices WHERE user_id IS NULL AND ts > now() - interval '${DAYS} days' ORDER BY id DESC LIMIT 40`)
+    : await query(`SELECT id, ts, level, title, body, target FROM notices WHERE user_id = $1 AND ts > now() - interval '${DAYS} days' ORDER BY id DESC LIMIT 40`, [user.id]);
+  for (const n of nts) {
+    items.push({ id: 'nt-' + n.id, ts: n.ts, category: n.level === 'danger' || n.level === 'warn' ? 'alert' : 'access', level: n.level, title: n.title, body: n.body, target: n.target });
+  }
+  // Xe của tôi đang đỗ ở chỗ người khác sắp tới giờ đặt -> nhắc ra trước giờ đó
+  const over = await query(
+    `SELECT s.code, s.parked_slot, r.start_at FROM parking_sessions s
+     JOIN reservations r ON r.slot = s.parked_slot AND r.status = 'active' AND r.user_id <> s.user_id
+       AND r.start_at > now() AND r.start_at < now() + interval '45 minutes'
+     WHERE s.status = 'parked' AND s.vacated_at IS NULL AND ${admin ? 'true' : 's.user_id = $1'} LIMIT 5`, admin ? [] : [user.id]);
+  for (const o of over) {
+    const t = new Date(o.start_at).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
+    items.push({ id: 'ov-' + o.code, ts: new Date().toISOString(), category: 'booking', level: 'warn', target: 'booking', sticky: true,
+      title: admin ? `Chỗ ${o.parked_slot} sắp tới giờ đặt` : `Vui lòng lấy xe trước ${t}`,
+      body: admin ? `Lượt ${o.code} vẫn đang đỗ ở ${o.parked_slot}, có người đặt lúc ${t}.` : `Chỗ ${o.parked_slot} bạn đang đỗ đã có người đặt lúc ${t}.` });
+  }
+
   // 2. Lịch giữ chỗ
   const res = admin
     ? await query(
@@ -58,6 +78,16 @@ async function buildNotifications(user) {
     : await query(
       `SELECT r.id, r.slot, r.start_at, r.end_at, r.created_at, r.user_id FROM reservations r
        WHERE r.user_id = $1 AND r.status = 'active' AND r.end_at > now() - interval '1 day' ORDER BY r.start_at LIMIT 20`, [user.id]);
+  // Lượt chờ đặt cọc của tôi -> nhắc chuyển cọc trước hạn
+  if (!admin) {
+    const pend = await query(
+      `SELECT id, slot, deposit_amount - deposit_paid AS due, deposit_code, deposit_due_at FROM reservations
+       WHERE user_id = $1 AND status = 'pending' AND deposit_due_at > now()`, [user.id]);
+    for (const r of pend) {
+      items.push({ id: 'dp-' + r.id, ts: new Date().toISOString(), category: 'booking', level: 'danger', target: 'booking', sticky: true,
+        title: `Đặt cọc để giữ chỗ ${r.slot}`, body: `Chuyển ${Number(r.due).toLocaleString('vi-VN')}đ (nội dung ${r.deposit_code}) trước ${new Date(r.deposit_due_at).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' })}, quá hạn lượt đặt tự huỷ.` });
+    }
+  }
   const fmt = (d) => new Date(d).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   const now = Date.now();
   for (const r of res) {

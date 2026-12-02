@@ -7,7 +7,7 @@
 //   - "MQTT trực tiếp":   app tự kết nối broker (Mosquitto ws 9001 / EMQX wss 8084)
 // =====================================================================
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, BackHandler, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, Animated, BackHandler, Easing, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useMqttDevice } from './src/hooks/useMqttDevice';
@@ -28,10 +28,12 @@ import BookingScreen from './src/screens/BookingScreen';
 import NotificationsScreen from './src/screens/NotificationsScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import AccountScreen from './src/screens/AccountScreen';
+import ParkingScreen from './src/screens/ParkingScreen';
 import MapScreen from './src/screens/MapScreen';
 import { tr } from './src/i18n';
 import Logo from './src/components/Logo';
-import { BellIcon, HomeIcon, ParkingIcon, PinIcon, UserIcon } from './src/components/Icons';
+import { UserAvatar } from './src/components/Avatar';
+import { BellIcon, HomeIcon, ParkingIcon, PinIcon, UserIcon, WalletIcon } from './src/components/Icons';
 
 // Bản web: Alert.alert của react-native-web không hiển thị gì -> dùng hộp thoại của trình duyệt
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -52,6 +54,7 @@ const TABS = [
   { key: 'control', label: tr('Quạt thông gió'), Screen: ControlScreen },
   { key: 'light', label: tr('Chiếu sáng'), Screen: LightScreen },
   { key: 'security', label: tr('An ninh'), Screen: SecurityScreen },
+  { key: 'parking', label: tr('Gửi xe & thanh toán'), Screen: ParkingScreen },
   { key: 'booking', label: tr('Bãi đỗ & đặt chỗ'), Screen: BookingScreen },
   { key: 'cards', label: tr('Thẻ ra vào'), Screen: CardsScreen },
   { key: 'history', label: tr('Lịch sử'), Screen: HistoryScreen },
@@ -100,14 +103,19 @@ function MqttMain({ onModeChange }) {
 const NAV_GROUPS = [
   { title: null, keys: ['overview'] },
   { title: tr('Điều khiển'), keys: ['control', 'light', 'security'] },
-  { title: tr('Ra vào'), keys: ['booking', 'cards', 'history', 'map'] },
+  { title: tr('Ra vào'), keys: ['parking', 'booking', 'cards', 'history', 'map'] },
   { title: tr('Tài khoản'), keys: ['profile', 'notifications', 'settings', 'about'] },
 ];
 const WIDE = 900;         // từ 900px trở lên: thanh bên cố định bên trái
 const DRAWER_W = 290;     // độ rộng menu trượt trên điện thoại
 
+// Link trong mã QR ở cổng: https://.../G/123456 -> mở trang Gửi xe và tự gửi mã
+const GATE_FROM_URL = Platform.OS === 'web' && typeof window !== 'undefined'
+  ? ((window.location.pathname || '').match(/^\/g\/(\d{6})/i) || [])[1] || null : null;
+
 function Shell({ device, onModeChange }) {
-  const [tab, setTab] = useState(device.configured ? 'overview' : 'settings');
+  const [tab, setTab] = useState(device.configured ? (GATE_FROM_URL ? 'parking' : 'overview') : 'settings');
+  const [gateCode, setGateCode] = useState(GATE_FROM_URL);
   const [refreshing, setRefreshing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
@@ -121,7 +129,8 @@ function Shell({ device, onModeChange }) {
   useEffect(() => {
     if (loaded && firstLoad.current) {
       firstLoad.current = false;
-      setTab(device.configured ? 'overview' : 'settings');
+      setTab(device.configured ? (GATE_FROM_URL ? 'parking' : 'overview') : 'settings');
+      if (GATE_FROM_URL) window.history.replaceState({ sgTab: 'parking' }, '', '/');
     }
   }, [loaded, device.configured]);
 
@@ -134,33 +143,65 @@ function Shell({ device, onModeChange }) {
   const current = TABS.find((t) => t.key === tab);
   const Screen = current.Screen;
   // ===== Lịch sử điều hướng: vào trang nào thì nhớ trang trước để quay lại =====
-  const [stack, setStack] = useState([]);   // các trang đã đi qua (tối đa 30)
+  const [stack, setStackState] = useState([]);   // các trang đã đi qua (tối đa 30)
+  const stackRef = useRef([]);
+  const setStack = (st) => { stackRef.current = st; setStackState(st); };
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const isWeb = Platform.OS === 'web' && typeof window !== 'undefined';
+  const ND = Platform.OS !== 'web';
   const go = (key) => {
     setMenuOpen(false);
     setBellOpen(false);
     if (key === tabRef.current) return;
-    setStack((st) => [...st, tabRef.current].slice(-30));
+    setStack([...stackRef.current, tabRef.current].slice(-30));
     setTab(key);
     if (isWeb) window.history.pushState({ sgTab: key }, '');   // để nút Back của trình duyệt cũng quay lại được
   };
+  // Lùi ĐÚNG 1 trang (đọc ngăn xếp từ ref -> không bao giờ lùi 2 lần một lúc)
   const popBack = () => {
-    setStack((st) => {
-      if (!st.length) return st;
-      setTab(st[st.length - 1]);
-      return st.slice(0, -1);
+    const st = stackRef.current;
+    if (!st.length) return false;
+    setStack(st.slice(0, -1));
+    setTab(st[st.length - 1]);
+    return true;
+  };
+  const canBack = stack.length > 0;
+  const prevTab = canBack ? TABS.find((t) => t.key === stack[stack.length - 1]) : null;
+
+  // Quay lại CÓ HIỆU ỨNG: trang hiện tại trượt dần sang phải, lộ ra trang trước nằm bên dưới, rồi mới đổi trang.
+  // Mọi cách quay lại (nút ‹, vuốt mép, phím Back Android, Alt+←) đều đi qua đây.
+  const dragX = useRef(new Animated.Value(0)).current;
+  const pageW = wide ? Math.max(320, width - 256) : width;
+  const lastBackAt = useRef(0);     // chống lùi 2 lần (vd. cử chỉ vuốt của trình duyệt + của app cùng lúc)
+  const skipPop = useRef(0);        // số sự kiện popstate do chính app gọi history.back() -> bỏ qua
+  const animating = useRef(false);
+  const back = () => {
+    if (!stackRef.current.length || animating.current) return;
+    const now = Date.now();
+    if (now - lastBackAt.current < 600) return;
+    lastBackAt.current = now;
+    animating.current = true;
+    Animated.timing(dragX, { toValue: pageW, duration: 280, easing: Easing.out(Easing.cubic), useNativeDriver: ND }).start(() => {
+      popBack();
+      if (isWeb) { skipPop.current += 1; window.history.back(); }   // giữ đồng bộ với nút Back của trình duyệt
+      requestAnimationFrame(() => { dragX.setValue(0); animating.current = false; });
     });
   };
-  // Nút "‹" / vuốt cạnh / Alt+← : trên web đi qua history để đồng bộ với nút Back trình duyệt
-  const back = () => { if (isWeb) window.history.back(); else popBack(); };
-  const canBack = stack.length > 0;
+  const backRef = useRef(back);
+  backRef.current = back;
 
   useEffect(() => {
     if (!isWeb) return undefined;
-    const onPop = () => popBack();
-    const onKey = (e) => { if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); window.history.back(); } };
+    // Nút Back / cử chỉ vuốt CỦA TRÌNH DUYỆT (trình duyệt đã tự làm hiệu ứng) -> chỉ lùi 1 trang
+    const onPop = () => {
+      if (skipPop.current > 0) { skipPop.current -= 1; return; }
+      const now = Date.now();
+      if (now - lastBackAt.current < 600 || animating.current) return;
+      lastBackAt.current = now;
+      popBack();
+    };
+    const onKey = (e) => { if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); backRef.current(); } };
     window.addEventListener('popstate', onPop);
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('popstate', onPop); window.removeEventListener('keydown', onKey); };
@@ -171,27 +212,27 @@ function Shell({ device, onModeChange }) {
     if (Platform.OS !== 'android') return undefined;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (menuOpen) { setMenuOpen(false); return true; }
-      if (stack.length) { popBack(); return true; }
+      if (stackRef.current.length) { back(); return true; }
       return false;
     });
     return () => sub.remove();
   }, [stack.length, menuOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Vuốt từ mép trái sang phải để quay lại (điện thoại / màn hình cảm ứng)
-  const dragX = useRef(new Animated.Value(0)).current;
+  // Vuốt từ mép trái sang phải để quay lại: trang đi theo ngón tay, thả quá 1/3 màn hình (hoặc vuốt nhanh) thì lùi.
+  // Safari trên iPhone đã có cử chỉ vuốt lùi riêng -> không bắt thêm để khỏi lùi 2 trang.
+  const iosSafari = isWeb && /iPhone|iPad|iPod/.test(navigator.userAgent || '') && !window.navigator.standalone;
   const canBackRef = useRef(false);
-  canBackRef.current = canBack;
+  canBackRef.current = canBack && !iosSafari;
+  const pageWRef = useRef(pageW);
+  pageWRef.current = pageW;
   const edge = useRef(PanResponder.create({
-    onMoveShouldSetPanResponderCapture: (e, g) => canBackRef.current && g.x0 < 28 && g.dx > 12 && Math.abs(g.dy) < Math.abs(g.dx),
-    onPanResponderMove: (e, g) => dragX.setValue(Math.max(0, Math.min(g.dx, 320))),
+    onMoveShouldSetPanResponderCapture: (e, g) => canBackRef.current && !animating.current && g.x0 < 22 && g.dx > 10 && Math.abs(g.dy) < Math.abs(g.dx),
+    onPanResponderMove: (e, g) => dragX.setValue(Math.max(0, Math.min(g.dx, pageWRef.current))),
     onPanResponderRelease: (e, g) => {
-      if (g.dx > 90 || g.vx > 0.6) {
-        Animated.timing(dragX, { toValue: 420, duration: 160, useNativeDriver: Platform.OS !== 'web' }).start(() => { dragX.setValue(0); back(); });
-      } else {
-        Animated.spring(dragX, { toValue: 0, useNativeDriver: Platform.OS !== 'web' }).start();
-      }
+      if (g.dx > pageWRef.current / 3 || g.vx > 0.5) backRef.current();
+      else Animated.spring(dragX, { toValue: 0, bounciness: 0, speed: 16, useNativeDriver: ND }).start();
     },
-    onPanResponderTerminate: () => Animated.spring(dragX, { toValue: 0, useNativeDriver: Platform.OS !== 'web' }).start(),
+    onPanResponderTerminate: () => Animated.spring(dragX, { toValue: 0, bounciness: 0, speed: 16, useNativeDriver: ND }).start(),
   })).current;
 
   // Kéo xuống: thử kết nối lại broker ngay (dữ liệu MQTT tự đẩy về, không cần tải lại)
@@ -238,14 +279,30 @@ function Shell({ device, onModeChange }) {
               </Pressable>
             ) : null}
             <MenuButton onPress={() => setMenuOpen(true)} badge={totalBadge} />
-            <Text style={s.topTitle}>{current.label}</Text>
+            <Pressable onPress={() => go('overview')} hitSlop={6} accessibilityLabel="Về trang chủ" style={({ pressed }) => pressed && { opacity: 0.7 }}>
+              <Logo size={32} />
+            </Pressable>
+            <Text style={s.topTitle} numberOfLines={1}>{current.label}</Text>
             <View style={[s.connDot, { backgroundColor: online ? colors.green : colors.red }]} />
             {device.mode === 'backend' ? <BellButton count={device.unreadNotifs || 0} onPress={() => setBellOpen((v) => !v)} /> : null}
           </View>
         </SafeAreaView>
       )}
 
-      <Animated.View style={{ flex: 1, transform: [{ translateX: dragX }] }} {...edge.panHandlers}>
+      <View style={{ flex: 1, overflow: 'hidden' }}>
+      {/* Trang trước nằm bên dưới (hiện ra khi đang vuốt / bấm quay lại) */}
+      {prevTab ? (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, s.under,
+          { transform: [{ translateX: dragX.interpolate({ inputRange: [0, pageW], outputRange: [-pageW * 0.3, 0], extrapolate: 'clamp' }) }] }]}>
+          <Text style={s.underKicker}>‹ {tr('Quay lại')}</Text>
+          <Text style={s.underTitle}>{prevTab.label}</Text>
+          <View style={[s.underBlock, { height: 120 }]} />
+          <View style={s.underBlock} />
+          <View style={[s.underBlock, { width: '70%' }]} />
+          <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#000', opacity: dragX.interpolate({ inputRange: [0, pageW], outputRange: [0.16, 0], extrapolate: 'clamp' }) }]} />
+        </Animated.View>
+      ) : null}
+      <Animated.View style={[{ flex: 1, backgroundColor: colors.bg, transform: [{ translateX: dragX }] }, canBack && s.pageShadow]} {...edge.panHandlers}>
       {wide ? (
         <View style={s.deskBar}>
           {canBack ? (
@@ -262,8 +319,10 @@ function Shell({ device, onModeChange }) {
           </View>
           {device.mode === 'backend' ? <BellButton count={device.unreadNotifs || 0} onPress={() => setBellOpen((v) => !v)} /> : null}
           {device.mode === 'backend' ? (
-            <Pressable onPress={() => go('profile')} style={s.deskAvatar} accessibilityLabel="Hồ sơ">
-              <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{(device.user?.fullName || device.user?.username || '?').trim().split(/\s+/).pop().slice(0, 1).toUpperCase()}</Text>
+            <Pressable onPress={() => go('profile')} style={[s.deskAvatar, device.user?.avatar && { backgroundColor: 'transparent' }]} accessibilityLabel="Hồ sơ">
+              {device.user?.avatar ? <UserAvatar user={device.user} size={36} /> : (
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{(device.user?.fullName || device.user?.username || '?').trim().split(/\s+/).pop().slice(0, 1).toUpperCase()}</Text>
+              )}
             </Pressable>
           ) : null}
         </View>
@@ -299,10 +358,11 @@ function Shell({ device, onModeChange }) {
         ) : null}
 
         <FadeIn key={tab}>
-          <Screen device={device} onModeChange={onModeChange} go={go} wide={wide} />
+          <Screen device={device} onModeChange={onModeChange} go={go} wide={wide} gateCode={gateCode} clearGate={() => setGateCode(null)} />
         </FadeIn>
       </ScrollView>
       </Animated.View>
+      </View>
 
       {/* Điện thoại: thanh điều hướng nổi dưới đáy (5 mục chính) */}
       {!wide && device.mode === 'backend' ? <BottomBar tab={tab} go={go} badge={badgeOf('notifications')} /> : null}
@@ -435,11 +495,13 @@ function BellPanel({ device, onClose, go, top }) {
 const BOTTOM = [
   { key: 'overview', Icon: HomeIcon, label: tr('Tổng quan') },
   { key: 'booking', Icon: ParkingIcon, label: tr('Bãi đỗ') },
-  { key: 'notifications', Icon: BellIcon, label: tr('Thông báo') },
+  { key: 'parking', Icon: WalletIcon, label: tr('Thanh toán') },
   { key: 'map', Icon: PinIcon, label: tr('Bản đồ') },
   { key: 'profile', Icon: UserIcon, label: tr('Hồ sơ') },
 ];
 function BottomBar({ tab, go, badge }) {
+  const { width } = useWindowDimensions();
+  const showLabel = width >= 380; // màn hình rất hẹp thì mục đang chọn chỉ hiện biểu tượng
   return (
     <SafeAreaView edges={['bottom']} style={s.bottomWrap} pointerEvents="box-none">
       <View style={s.bottomBar}>
@@ -448,7 +510,7 @@ function BottomBar({ tab, go, badge }) {
           return (
             <Pressable key={b.key} onPress={() => go(b.key)} style={[s.bottomItem, on && s.bottomItemOn]} accessibilityLabel={b.label}>
               <b.Icon size={21} color={on ? colors.dark : colors.onDarkMuted} />
-              {on ? <Text style={s.bottomLabel} numberOfLines={1}>{b.label}</Text> : null}
+              {on && showLabel ? <Text style={s.bottomLabel} numberOfLines={1}>{b.label}</Text> : null}
               {b.key === 'notifications' && badge > 0 ? <View style={[s.badge, { top: 2, right: on ? 6 : 4 }]}><Text style={s.badgeText}>{badge > 9 ? '9+' : badge}</Text></View> : null}
             </Pressable>
           );
@@ -463,14 +525,14 @@ function NavMenu({ device, tab, onSelect, badgeOf, online }) {
   const u = device.user;
   return (
     <View style={{ flex: 1 }}>
-      <View style={s.brand}>
+      <Pressable style={({ hovered, pressed }) => [s.brand, (hovered || pressed) && { opacity: 0.85 }]} onPress={() => onSelect('overview')} accessibilityLabel="Về trang chủ">
         <Logo size={44} wordmark onDark sub={
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <View style={[s.connDot, { width: 6, height: 6, backgroundColor: online ? colors.green : colors.red }]} />
             <Text style={s.brandSub}>N7-ST23A · {online ? tr('Trực tuyến') : tr('Mất kết nối')}</Text>
           </View>
         } />
-      </View>
+      </Pressable>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 12 }}>
         {NAV_GROUPS.map((g) => (
           <View key={g.title || 'home'} style={g.title ? s.groupBox : { marginTop: 6, marginBottom: 4 }}>
@@ -497,11 +559,17 @@ function NavMenu({ device, tab, onSelect, badgeOf, online }) {
         ))}
       </ScrollView>
       <View style={s.account}>
-        <View style={s.avatar}><Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{(u?.fullName || u?.username || (device.mode === 'mqtt' && 'M') || '?').slice(0, 1).toUpperCase()}</Text></View>
+        <Pressable onPress={() => device.mode === 'backend' && onSelect('profile')} accessibilityLabel="Mở hồ sơ"
+          style={({ hovered, pressed }) => [{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12, padding: 4, margin: -4 },
+            (hovered || pressed) && device.mode === 'backend' && { backgroundColor: colors.dark2 }]}>
+        {u?.avatar ? <UserAvatar user={u} size={36} ring={colors.goldLight} /> : (
+          <View style={s.avatar}><Text style={{ color: '#FFFFFF', fontWeight: '800' }}>{(u?.fullName || u?.username || (device.mode === 'mqtt' && 'M') || '?').slice(0, 1).toUpperCase()}</Text></View>
+        )}
         <View style={{ flex: 1 }}>
           <Text style={s.accName} numberOfLines={1}>{device.mode === 'backend' ? u?.fullName || u?.username || '...' : 'MQTT trực tiếp'}</Text>
           <Text style={s.accRole}>{device.mode === 'backend' ? (u?.role === 'admin' ? tr('Quản trị viên') : tr('Người dùng')) : tr('Không đăng nhập')}</Text>
         </View>
+        </Pressable>
         {device.mode === 'backend' ? (
           <Pressable onPress={device.logout} hitSlop={8} accessibilityLabel="Đăng xuất" style={s.logout}>
             <Text style={{ color: colors.onDarkMuted, fontWeight: '700', fontSize: 12 }}>{tr('Thoát')}</Text>
@@ -524,6 +592,11 @@ function StatusPill({ ok, label }) {
 const SIDEBAR_W = 256;
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
+  under: { backgroundColor: colors.bg, paddingHorizontal: 20, paddingTop: 24 },
+  underKicker: { color: colors.accent, fontSize: 13, fontWeight: '800', marginBottom: 6 },
+  underTitle: { color: colors.text, fontSize: 24, fontWeight: '900', marginBottom: 18 },
+  underBlock: { height: 70, borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, marginBottom: 12 },
+  pageShadow: { shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 16, shadowOffset: { width: -6, height: 0 }, elevation: 10 },
   sidebar: { width: SIDEBAR_W, backgroundColor: colors.dark, borderRightWidth: 1, borderRightColor: colors.darkLine },
   topbar: { backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.line },
   topbarRow: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 58, paddingHorizontal: 14 },
@@ -556,7 +629,7 @@ const s = StyleSheet.create({
   panelAll: { paddingVertical: 13, alignItems: 'center' },
   panelAllText: { color: colors.accent, fontWeight: '800', fontSize: 13.5 },
   bottomWrap: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', paddingBottom: 10 },
-  bottomBar: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.dark, borderRadius: 999, padding: 6, marginHorizontal: 14,
+  bottomBar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.dark, borderRadius: 999, padding: 6, marginHorizontal: 14,
     shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 18, shadowOffset: { width: 0, height: 8 }, elevation: 12 },
   bottomItem: { height: 50, minWidth: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
   bottomItemOn: { backgroundColor: '#FFFFFF', paddingHorizontal: 18 },
