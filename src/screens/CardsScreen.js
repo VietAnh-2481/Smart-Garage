@@ -91,11 +91,17 @@ function CardsCloud({ device }) {
       <AccessLog access={access} admin={admin} onRefresh={load} />
 
       {admin && pending.length ? (
-        <Card title="Thẻ chờ duyệt" right={<Tag text={`${pending.length} thẻ`} danger />}>
+        <Card title="Thẻ chờ duyệt" collapsible right={<Tag text={`${pending.length} thẻ`} danger />}>
           {pending.map((c) => (
             <View key={c.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+              {/* Ai xin duyệt + bằng chứng thẻ lạ đã quẹt ở cổng */}
+              <Text style={styles.sub}>Người xin duyệt</Text>
               <Text style={styles.rowLabel}>{c.ownerName || c.ownerUsername} <Text style={styles.sub}>@{c.ownerUsername}</Text></Text>
-              <Text style={styles.sub}>Thẻ {c.uid}{c.label ? ' · ' + c.label : ''} · gửi {c.createdAt}</Text>
+              {c.ownerEmail || c.ownerPhone ? <Text style={styles.sub}>{[c.ownerEmail, c.ownerPhone].filter(Boolean).join(' · ')}</Text> : null}
+              <Text style={[styles.sub, { marginTop: 4, color: colors.text }]}>Thẻ <Text style={{ fontWeight: '800' }}>{c.uid}</Text>{c.label ? ' · ' + c.label : ''} · gửi lúc {c.createdAt}</Text>
+              <Text style={[styles.sub, { color: c.gateScans ? colors.green : colors.red }]}>
+                {c.gateScans ? `Thẻ lạ đã quẹt ở cổng ${c.gateScans} lần · gần nhất ${c.lastSeen}` : 'Chưa thấy thẻ này quẹt ở cổng — cân nhắc trước khi duyệt'}
+              </Text>
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Button title="Duyệt" variant="primary" onPress={() => act(() => api('/cards/' + c.id, { method: 'PATCH', body: { status: 'active' } }), 'Đã duyệt thẻ ' + c.uid)} />
@@ -109,7 +115,7 @@ function CardsCloud({ device }) {
         </Card>
       ) : null}
 
-      <Card square title={admin ? 'Tất cả thẻ' : 'Thẻ của tôi'} right={<Text style={styles.sub}>{(admin ? others : cards).length} thẻ</Text>}>
+      <Card square collapsible title={admin ? 'Tất cả thẻ' : 'Thẻ của tôi'} right={<Text style={styles.sub}>{(admin ? others : cards).length} thẻ</Text>}>
         {(admin ? others : cards).length === 0 ? (
           <Hint>{admin ? 'Chưa có thẻ nào.' : 'Bạn chưa có thẻ.'}</Hint>
         ) : (
@@ -170,7 +176,7 @@ function CardsCloud({ device }) {
 
 function AccessLog({ access, admin, onRefresh }) {
   return (
-    <Card square title="Lịch sử ra vào" right={<Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>}>
+    <Card square collapsible title="Lịch sử ra vào" right={<Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>}>
       {access.length === 0 ? (
         <Hint>Chưa có lượt ra vào.</Hint>
       ) : (
@@ -211,7 +217,7 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
       admin ? 'Đã thêm thẻ' : 'Đã gửi yêu cầu, chờ quản trị viên duyệt').then((ok) => { if (ok) { setUid(''); setLabel(''); } });
 
   return (
-    <Card title={admin ? 'Thêm thẻ' : 'Đăng ký thẻ của tôi'}>
+    <Card title={admin ? 'Thêm thẻ' : 'Đăng ký thẻ của tôi'} collapsible defaultOpen={false}>
       <Hint style={{ marginBottom: 10 }}>Quẹt thẻ mới 1 lần, rồi chọn thẻ ở danh sách bên dưới.</Hint>
 
       <Field label="Tên gợi nhớ cho thẻ (không bắt buộc)" value={label} onChangeText={setLabel} placeholder="VD: Thẻ xe máy, Móc khoá xanh" />
