@@ -15,6 +15,7 @@ import { Button, Card, Hint, Tag } from '../components/ui';
 import { describeAt, describeLeft } from '../components/WheelPicker';
 import SlotTimePicker from '../components/SlotTimePicker';
 import { pickPhoto } from '../components/Avatar';
+import { AdminRefunds, MyRefunds } from '../components/Refunds';
 import { Image } from 'react-native';
 import { colors } from '../theme';
 
@@ -144,6 +145,11 @@ export default function BookingScreen({ device }) {
       <SlotTimePicker start={start} onStart={(d) => { setStart(d); setSel(null); }} dur={dur} onDur={(v) => { setDur(v); setSel(null); }}
         durations={DURATIONS} depositOverMin={(rules?.depositOverHours || 5) * 60} depositOn={!!rules?.depositOn}
         depositPercent={rules?.depositPercent || 30} pricing={pricing} />
+      {!needDeposit && admin && rules && !rules.depositOn && dur > (rules.depositOverHours || 5) * 60 ? (
+        <View style={st.depNote}>
+          <Text style={st.depNoteText}>Tài khoản quản trị được miễn cọc. Người dùng thường giữ chỗ trên {rules.depositOverHours || 5} giờ phải cọc {rules.depositPercent || 30}% mới nhận chỗ (tắt "Thẻ quản trị viên không tính phí" trong Bảng giá để thử luồng cọc bằng tài khoản này).</Text>
+        </View>
+      ) : null}
       {needDeposit ? (
         <View style={st.depNote}>
           <Text style={st.depNoteText}>Đặt cọc {rules.depositPercent}% trong {rules.depositMinutes} phút mới nhận chỗ. Quá {rules.noShowMinutes || 60} phút sau giờ bắt đầu chưa tới thì mất chỗ và mất cọc (có thể "Báo bận" để xin gia hạn). Huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.</Text>
@@ -247,25 +253,32 @@ export default function BookingScreen({ device }) {
         {!loaded ? <Hint>Đang tải...</Hint> : list.length === 0 ? <Hint>Chưa có lượt giữ chỗ nào.</Hint> : null}
         {list.map((r) => (
           <View key={r.id} style={[st.item, r.mine && { borderColor: colors.accent, backgroundColor: colors.accentSoft }]}>
+           <View style={st.itemTop}>
             <View style={st.slotBadge}><Text style={st.slotBadgeText}>{r.slot || 'P1'}</Text></View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                 <Text style={st.itemTime}>{describeAt(r.startAt)} → {endText(r.startAt, r.endAt)}</Text>
                 {r.status === 'pending' ? <Tag text="CHỜ CỌC" danger /> : r.ongoing ? <Tag text="ĐANG GIỮ" /> : null}
                 {r.status === 'active' && r.deposit ? <Tag text={'ĐÃ CỌC ' + vnd(r.deposit.paid)} /> : null}
               </View>
-              <Text style={st.itemWho}>{r.mine ? 'Bạn' : r.who}{r.plate ? ' · ' + r.plate : ''}{!r.ongoing ? ' · ' + describeLeft(r.startAt) : ''}</Text>
-              {r.status === 'pending' && r.deposit && (r.mine || admin) ? <DepositBox r={r} pay={pay} admin={admin} onConfirm={() => confirmDeposit(r)} /> : null}
-              {r.status === 'active' && (r.mine || admin) ? <Text style={st.holdText}>Giữ chỗ tới {describeAt(r.holdUntil)} — quá giờ chưa tới sẽ mất chỗ{r.deposit ? ' và mất cọc' : ''}</Text> : null}
-              {r.mine && r.status === 'active' ? <LateBox r={r} device={device} onDone={load} /> : null}
+              <Text style={st.itemWho}>{r.mine ? 'Bạn' : r.who}{r.plate ? ' · biển ' + r.plate : ''}{!r.ongoing ? ' · ' + describeLeft(r.startAt) : ''}</Text>
             </View>
             {r.mine || device.user?.role === 'admin' ? (
               <Pressable onPress={() => cancel(r)} style={st.cancel}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Huỷ</Text></Pressable>
             ) : null}
+           </View>
+            {r.status === 'pending' && r.deposit && (r.mine || admin) ? <DepositBox r={r} pay={pay} admin={admin} onConfirm={() => confirmDeposit(r)} /> : null}
+            {r.status === 'active' && (r.mine || admin) ? <Text style={st.holdText}>Giữ chỗ tới {describeAt(r.holdUntil)} — quá giờ chưa tới sẽ mất chỗ{r.deposit ? ' và mất cọc' : ''}</Text> : null}
+            {r.mine && r.status === 'active' && !r.deposit && admin && rules && !rules.depositOn
+              && (new Date(r.endAt) - new Date(r.startAt)) / 3600000 > (rules.depositOverHours || 5)
+              ? <Text style={st.freeNote}>Tài khoản quản trị được miễn cọc (đang bật "Thẻ quản trị viên không tính phí" trong Bảng giá). Người dùng thường đặt trên {rules.depositOverHours || 5} giờ phải cọc {rules.depositPercent || 30}%.</Text> : null}
+            {r.mine && r.status === 'active' ? <LateBox r={r} device={device} onDone={load} /> : null}
           </View>
         ))}
       </Card>
       {admin ? <LateRequests device={device} onChange={load} /> : null}
+      {/* Hoàn tiền cọc: người dùng nhập tài khoản nhận, admin quét QR chuyển trả */}
+      {admin ? <AdminRefunds device={device} /> : <MyRefunds device={device} />}
     </View>
   );
 }
@@ -321,7 +334,7 @@ function LateBox({ r, device, onDone }) {
 }
 
 // Admin: duyệt báo bận -> gia hạn giữ chỗ
-function LateRequests({ device, onChange }) {
+export function LateRequests({ device, onChange }) {
   const [list, setList] = useState([]);
   const [msg, setMsg] = useState(null);
   const [zoom, setZoom] = useState(null);
@@ -504,12 +517,14 @@ const st = {
   plate: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.sunken, color: colors.text, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 16, fontWeight: '800', letterSpacing: 1.5, marginTop: 4 },
 
   // Danh sách
-  item: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, marginBottom: 8 },
+  item: { borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, marginBottom: 8 },
+  itemTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  freeNote: { color: colors.muted, fontSize: 12, marginTop: 8, lineHeight: 17 },
   slotBadge: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.dark, alignItems: 'center', justifyContent: 'center' },
   slotBadgeText: { color: colors.goldLight, fontWeight: '900', fontSize: 13 },
   itemTime: { color: colors.text, fontSize: 14.5, fontWeight: '700' },
   itemWho: { color: colors.muted, fontSize: 12.5, marginTop: 3 },
-  holdText: { color: colors.muted, fontSize: 12, marginTop: 4 },
+  holdText: { color: colors.muted, fontSize: 12, marginTop: 8 },
   lateTag: { fontSize: 12, fontWeight: '800', marginTop: 4 },
   lateBtn: { alignSelf: 'flex-start', marginTop: 6, borderWidth: 1, borderColor: colors.accentLine, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.surface },
   lateBtnText: { color: colors.accent, fontWeight: '800', fontSize: 12.5 },

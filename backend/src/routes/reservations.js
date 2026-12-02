@@ -181,13 +181,78 @@ router.delete('/:id', async (req, res) => {
   await query(`UPDATE reservations SET status = 'cancelled' WHERE id = $1`, [r.id]);
   let message = 'Đã huỷ lượt giữ chỗ';
   if (r.deposit_paid > 0 && !r.deposit_used) {
-    // Huỷ sớm (trước giờ bắt đầu từ 2 giờ) -> hoàn cọc; huỷ sát giờ -> mất cọc
+    // Huỷ sớm (trước giờ bắt đầu từ 2 giờ) hoặc ADMIN huỷ lượt của người khác -> hoàn cọc; tự huỷ sát giờ -> mất cọc
     const early = new Date(r.start_at).getTime() - Date.now() >= 2 * 3600000;
-    message = early ? `Đã huỷ. Tiền cọc ${P.fmtVnd(r.deposit_paid)} sẽ được quản trị viên hoàn lại.` : `Đã huỷ. Huỷ sát giờ (dưới 2 giờ) nên không hoàn cọc ${P.fmtVnd(r.deposit_paid)}.`;
-    if (early) await P.notice(null, 'warn', `Hoàn cọc ${P.fmtVnd(r.deposit_paid)}`, `Lượt giữ chỗ ${r.slot} (${r.deposit_code}) đã huỷ sớm — cần hoàn tiền cọc cho người dùng.`, 'booking');
+    const byAdmin = req.user.role === 'admin' && r.user_id !== req.user.id;
+    if (early || byAdmin) {
+      await P.createRefund(r, r.deposit_paid, byAdmin ? 'Quản trị viên huỷ lượt giữ chỗ' : 'Huỷ giữ chỗ trước giờ bắt đầu từ 2 giờ');
+      const [u] = await query('SELECT refund_account FROM users WHERE id = $1', [r.user_id]);
+      message = `Đã huỷ. Tiền cọc ${P.fmtVnd(r.deposit_paid)} sẽ được hoàn` + (u && u.refund_account ? ' vào tài khoản bạn đã lưu.' : ' — hãy nhập tài khoản nhận hoàn cọc.');
+    } else {
+      message = `Đã huỷ. Huỷ sát giờ (dưới 2 giờ) nên không hoàn cọc ${P.fmtVnd(r.deposit_paid)}.`;
+    }
   }
   res.json({ ok: true, message });
 });
+
+// ---------------------------------------------------------------------
+// HOÀN TIỀN CỌC
+//   GET  /refund-account            tài khoản nhận hoàn đã lưu       PUT /refund-account {bin, bank, account, name}
+//   GET  /refunds                   người dùng: của mình · admin: chờ hoàn + gần đây (kèm VietQR tới tài khoản người dùng)
+//   POST /refunds/:id/done {note}   admin: đã chuyển trả             POST /refunds/:id/reject {note}
+// ---------------------------------------------------------------------
+const BIN_RE = /^\d{6}$/;
+router.get('/refund-account', async (req, res) => {
+  const [u] = await query('SELECT refund_bin, refund_bank, refund_account, refund_name FROM users WHERE id = $1', [req.user.id]);
+  res.json({ ok: true, data: u && u.refund_account ? { bin: u.refund_bin, bank: u.refund_bank, account: u.refund_account, name: u.refund_name } : null });
+});
+router.put('/refund-account', async (req, res) => {
+  const b = req.body || {};
+  const bin = String(b.bin || ''), bank = clean(b.bank, 40), account = String(b.account || '').replace(/\s/g, ''), name = clean(b.name, 60).toUpperCase();
+  if (!BIN_RE.test(bin) || !bank) return res.status(400).json({ ok: false, error: 'Chọn ngân hàng nhận tiền' });
+  if (!/^\d{6,19}$/.test(account)) return res.status(400).json({ ok: false, error: 'Số tài khoản gồm 6–19 chữ số' });
+  if (name.length < 3) return res.status(400).json({ ok: false, error: 'Nhập tên chủ tài khoản' });
+  await query('UPDATE users SET refund_bin = $2, refund_bank = $3, refund_account = $4, refund_name = $5 WHERE id = $1', [req.user.id, bin, bank, account, name]);
+  const [n] = await query(`SELECT COUNT(*)::int AS n FROM refunds WHERE user_id = $1 AND status = 'pending'`, [req.user.id]);
+  if (n.n) await P.notice(null, 'info', 'Người dùng đã nhập tài khoản nhận hoàn cọc', `Có ${n.n} khoản hoàn cọc sẵn sàng chuyển — xem ở Xử lý yêu cầu.`, 'requests');
+  res.json({ ok: true });
+});
+router.get('/refunds', async (req, res) => {
+  const admin = req.user.role === 'admin';
+  const cols = `f.id, f.amount, f.reason, f.code, f.status, f.admin_note AS "note", f.done_by AS "doneBy",
+    f.created_at AS "createdAt", f.done_at AS "doneAt", u.username, u.full_name AS "fullName",
+    u.refund_bin AS bin, u.refund_bank AS bank, u.refund_account AS account, u.refund_name AS "accountName"`;
+  const rows = admin
+    ? await query(`(SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status = 'pending' ORDER BY f.id)
+                   UNION ALL
+                   (SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status <> 'pending' ORDER BY f.id DESC LIMIT 20)`)
+    : await query(`SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.user_id = $1 ORDER BY f.id DESC LIMIT 20`, [req.user.id]);
+  const data = rows.map((x) => ({
+    ...x,
+    // Admin quét mã này bằng app ngân hàng -> chuyển đúng số tiền vào tài khoản người dùng
+    qr: admin && x.status === 'pending' && x.account ? P.vietQr({ bin: x.bin, accountNo: x.account }, x.amount, `HOAN COC ${x.code}`) : null,
+    content: `HOAN COC ${x.code}`,
+  }));
+  res.json({ ok: true, data });
+});
+async function decideRefund(req, res, status) {
+  if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên xử lý hoàn cọc' });
+  const note = clean(req.body && req.body.note, 200) || null;
+  const [f] = await query(
+    `UPDATE refunds SET status = $2, admin_note = $3, done_by = $4, done_at = now() WHERE id = $1 AND status = 'pending' RETURNING *`,
+    [Number(req.params.id), status, note, req.user.username]);
+  if (!f) return res.status(409).json({ ok: false, error: 'Khoản hoàn này đã được xử lý' });
+  if (status === 'done') {
+    const [u] = await query('SELECT refund_bank, refund_account FROM users WHERE id = $1', [f.user_id]);
+    const acc = u && u.refund_account ? ` vào ${u.refund_bank} ···${u.refund_account.slice(-4)}` : '';
+    await P.notice(f.user_id, 'ok', `Đã hoàn ${P.fmtVnd(f.amount)} tiền cọc`, `Quản trị viên đã chuyển trả${acc} (nội dung HOAN COC ${f.code}).${note ? ' ' + note : ''}`, 'booking');
+  } else {
+    await P.notice(f.user_id, 'warn', 'Yêu cầu hoàn cọc không được duyệt', note || `Khoản hoàn ${P.fmtVnd(f.amount)} (${f.code}) bị từ chối.`, 'booking');
+  }
+  res.json({ ok: true });
+}
+router.post('/refunds/:id/done', (req, res) => decideRefund(req, res, 'done'));
+router.post('/refunds/:id/reject', (req, res) => decideRefund(req, res, 'rejected'));
 
 // ---------------------------------------------------------------------
 // BÁO BẬN / ĐẾN TRỄ: người đặt gửi lý do (+ ảnh), email tới admin; admin duyệt thì gia hạn giữ chỗ
@@ -210,7 +275,7 @@ router.post('/:id/late', async (req, res) => {
   const [row] = await query(
     `INSERT INTO late_requests (reservation_id, user_id, reason, image) VALUES ($1,$2,$3,$4) RETURNING id`, [r.id, req.user.id, reason, image || null]);
   const who = r.full_name || r.username;
-  await P.notice(null, 'warn', `Báo bận: ${who} xin giữ chỗ ${r.slot}`, `Lượt ${fmt(r.start_at)} — "${reason.slice(0, 120)}". Vào Bãi đỗ & đặt chỗ để duyệt gia hạn.`, 'booking');
+  await P.notice(null, 'warn', `Báo bận: ${who} xin giữ chỗ ${r.slot}`, `Lượt ${fmt(r.start_at)} — "${reason.slice(0, 120)}". Vào Xử lý yêu cầu để duyệt gia hạn.`, 'requests');
   // Email cho admin kèm ảnh
   const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const att = image ? [{ filename: 'minh-chung.jpg', content: Buffer.from(image.split(',')[1], 'base64'), contentType: image.slice(5, image.indexOf(';')), cid: 'proof' }] : [];

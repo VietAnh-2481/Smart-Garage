@@ -216,6 +216,34 @@ function init() {
         admin_note      TEXT,
         created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
         decided_at      TIMESTAMPTZ)`);
+      // Cảnh báo trộm: xe rời chỗ khi lượt gửi còn nợ phí (ghi lúc phát hiện + số tiền còn nợ)
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS theft_at TIMESTAMPTZ`);
+      await db.query(`ALTER TABLE parking_sessions ADD COLUMN IF NOT EXISTS theft_due INT`);
+      // Hoàn tiền cọc: huỷ sớm / admin huỷ / cọc tới muộn -> admin chuyển trả vào tài khoản người dùng
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS refund_bin TEXT`);
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS refund_bank TEXT`);
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS refund_account TEXT`);
+      await db.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS refund_name TEXT`);
+      await db.query(`CREATE TABLE IF NOT EXISTS refunds (
+        id              SERIAL PRIMARY KEY,
+        reservation_id  INT REFERENCES reservations(id) ON DELETE SET NULL,
+        user_id         INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        amount          INT NOT NULL,
+        reason          TEXT NOT NULL,
+        code            TEXT NOT NULL,                     -- mã lượt cọc (nội dung chuyển khoản hoàn)
+        status          TEXT NOT NULL DEFAULT 'pending',   -- pending (chờ admin chuyển) · done · rejected
+        admin_note      TEXT,
+        done_by         TEXT,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+        done_at         TIMESTAMPTZ)`);
+      await db.query(`CREATE UNIQUE INDEX IF NOT EXISTS refunds_one_per_res ON refunds (reservation_id) WHERE reservation_id IS NOT NULL`);
+      // Thông báo đẩy: mỗi máy cài app = 1 push token (1 người có thể nhiều máy)
+      await db.query(`CREATE TABLE IF NOT EXISTS push_tokens (
+        token       TEXT PRIMARY KEY,
+        user_id     INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        platform    TEXT,
+        updated_at  TIMESTAMPTZ NOT NULL DEFAULT now())`);
+      await db.query(`CREATE INDEX IF NOT EXISTS push_tokens_user ON push_tokens (user_id)`);
       // Người dùng thao tác điều khiển -> thành YÊU CẦU, admin duyệt mới gửi lệnh xuống ESP32
       await db.query(`CREATE TABLE IF NOT EXISTS control_requests (
         id          SERIAL PRIMARY KEY,
@@ -235,6 +263,11 @@ function init() {
         ok BOOLEAN NOT NULL, ts TIMESTAMPTZ NOT NULL DEFAULT now())`);
       const [{ n }] = await db.query('SELECT COUNT(*)::int AS n FROM users');
       if (n === 0) {
+        // Chưa đặt ADMIN_PASS -> tạo mật khẩu ngẫu nhiên, in ra log máy chủ 1 lần (đăng nhập xong đổi ngay)
+        if (!config.adminPass) {
+          config.adminPass = require('crypto').randomBytes(9).toString('base64url');
+          console.log(`[DB] Mật khẩu admin tạm thời: ${config.adminPass} — đổi ngay sau khi đăng nhập`);
+        }
         await db.query(
           `INSERT INTO users (username, password_hash, role, status, full_name) VALUES ($1, $2, 'admin', 'active', 'Quản trị viên')
            ON CONFLICT (username) DO NOTHING`,
