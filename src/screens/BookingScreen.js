@@ -387,11 +387,13 @@ function DepositBox({ r, pay, admin, onConfirm }) {
   const left = Math.max(0, new Date(r.deposit.dueAt).getTime() - now);
   const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
   const remain = r.deposit.amount - r.deposit.paid;
+  const narrow = useWindowDimensions().width < 760; // điện thoại: QR + số tiền canh giữa (giống khung chuyển tiền gửi xe)
   return (
-    <View style={st.depBox}>
-      {r.deposit.qr ? <View style={st.depQr}><QRCode value={r.deposit.qr} size={150} quietZone={8} color="#0E1A2E" backgroundColor="#FFFFFF" /></View> : null}
+    <View style={[st.depBox, narrow && { justifyContent: 'center' }]}>
+      {r.deposit.qr ? <View style={[st.depQr, narrow && { alignSelf: 'center' }]}><QRCode value={r.deposit.qr} size={narrow ? 196 : 150} quietZone={10} color="#0E1A2E" backgroundColor="#FFFFFF" /></View> : null}
       <View style={{ flex: 1, minWidth: 180, gap: 4 }}>
-        <Text style={st.depAmount}>Cọc {vnd(remain)}</Text>
+        <Text style={[st.depKicker, narrow && { textAlign: 'center' }]}>CẦN ĐẶT CỌC</Text>
+        <Text style={[st.depAmount, narrow && { textAlign: 'center' }]}>{vnd(remain)}</Text>
         <Text style={st.depLine}>Nội dung CK: <Text style={{ fontWeight: '900', color: colors.accent }}>{r.deposit.content || r.deposit.code}</Text></Text>
         {pay ? <Text style={st.depLine}>{pay.bankLabel} · {pay.accountName} · {pay.accountNo}</Text> : null}
         <Text style={[st.depLine, { color: left < 5 * 60000 ? colors.red : colors.orange, fontWeight: '800' }]}>
@@ -546,7 +548,8 @@ const st = {
   depNoteText: { color: colors.orange, fontWeight: '700', fontSize: 12.5, lineHeight: 18 },
   depBox: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
   depQr: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 4, alignSelf: 'flex-start' },
-  depAmount: { color: colors.text, fontWeight: '900', fontSize: 18 },
+  depKicker: { color: colors.red, fontSize: 11.5, fontWeight: '900', letterSpacing: 2 },
+  depAmount: { color: colors.text, fontWeight: '900', fontSize: 28 },
   depLine: { color: colors.muted, fontSize: 12.5 },
   depBtn: { alignSelf: 'flex-start', backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, marginTop: 4 },
   cancel: { backgroundColor: colors.redSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },

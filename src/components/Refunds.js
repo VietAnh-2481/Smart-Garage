@@ -6,7 +6,7 @@
 //   Khi nào được hoàn: huỷ trước giờ bắt đầu từ 2 giờ · admin huỷ lượt · cọc tới sau khi lượt đã hết hạn
 // =====================================================================
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import { Card, Hint, Tag } from './ui';
 import { colors } from '../theme';
@@ -131,6 +131,7 @@ function AccountForm({ device, initial, onSaved, onCancel, urgent }) {
 // Admin
 // ---------------------------------------------------------------------
 export function AdminRefunds({ device }) {
+  const narrow = useWindowDimensions().width < 760; // điện thoại: QR + số tiền canh giữa (giống khung chuyển tiền gửi xe)
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState(null);
   const [err, setErr] = useState('');
@@ -155,14 +156,15 @@ export function AdminRefunds({ device }) {
       {pending.length === 0 ? <Hint>Không có khoản nào cần hoàn.</Hint> : null}
       {pending.map((f) => (
         <View key={f.id} style={st.adminItem}>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, justifyContent: narrow ? 'center' : 'flex-start' }}>
             {f.qr ? (
-              <View style={st.qr}><QRCode value={f.qr} size={140} quietZone={8} color="#0E1A2E" backgroundColor="#FFFFFF" /></View>
+              <View style={[st.qr, narrow && { alignSelf: 'center' }]}><QRCode value={f.qr} size={narrow ? 196 : 140} quietZone={10} color="#0E1A2E" backgroundColor="#FFFFFF" /></View>
             ) : (
-              <View style={[st.qr, st.noQr]}><Text style={st.noQrText}>Người dùng chưa nhập tài khoản nhận hoàn</Text></View>
+              <View style={[st.qr, st.noQr, narrow && { alignSelf: 'center' }]}><Text style={st.noQrText}>Người dùng chưa nhập tài khoản nhận hoàn</Text></View>
             )}
             <View style={{ flex: 1, minWidth: 200, gap: 3 }}>
-              <Text style={st.amountBig}>{vnd(f.amount)}</Text>
+              <Text style={[st.kicker, narrow && { textAlign: 'center' }]}>CẦN HOÀN TRẢ</Text>
+              <Text style={[st.amountBig, narrow && { textAlign: 'center' }]}>{vnd(f.amount)}</Text>
               <Text style={st.sub}>{f.fullName || f.username} <Text style={{ color: colors.faint }}>@{f.username}</Text></Text>
               <Text style={st.sub}>{f.reason} · {when(f.createdAt)}</Text>
               {f.account ? (
@@ -224,7 +226,8 @@ const st = {
   btnNo: { backgroundColor: colors.redSoft, borderWidth: 1, borderColor: colors.redLine, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, marginTop: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line },
   amount: { color: colors.text, fontWeight: '900', fontSize: 15 },
-  amountBig: { color: colors.text, fontWeight: '900', fontSize: 24 },
+  amountBig: { color: colors.text, fontWeight: '900', fontSize: 28 },
+  kicker: { color: colors.green, fontSize: 11.5, fontWeight: '900', letterSpacing: 2 },
   code: { color: colors.muted, fontWeight: '700', fontSize: 12.5 },
   sub: { color: colors.muted, fontSize: 12.5, lineHeight: 18 },
   adminItem: { borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, marginBottom: 10, backgroundColor: colors.sunken },

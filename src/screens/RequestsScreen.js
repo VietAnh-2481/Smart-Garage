@@ -32,6 +32,9 @@ export default function RequestsScreen({ device, go }) {
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const refresh = useCallback(() => device.refreshCounts?.(), [device.refreshCounts]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { refresh(); const t = setInterval(refresh, 10000); return () => clearInterval(t); }, [refresh]);
+  // Nút làm mới: tải lại số đếm + dựng lại mọi khối danh sách (mỗi khối tự gọi API lại khi dựng)
+  const [tick, setTick] = useState(0);
+  const reloadAll = useCallback(() => { setTick((t) => t + 1); return refresh(); }, [refresh]);
 
   if (device.user?.role !== 'admin') return <Card title="Xử lý yêu cầu"><Hint>Chỉ quản trị viên.</Hint></Card>;
 
@@ -46,47 +49,72 @@ export default function RequestsScreen({ device, go }) {
   ];
   const show = (k) => filter === k || (filter === 'all' && counts[k] > 0);
   const empty = TYPES.filter(([k]) => counts[k] === 0);
+  const cur = TYPES.find((t) => t[0] === filter);
+  const curTitle = cur ? cur[1] : 'Tất cả yêu cầu';
+  const curDesc = cur ? cur[2] : 'Mọi loại yêu cầu đang chờ xử lý, xếp theo từng nhóm';
+  const curCount = cur ? counts[filter] : total;
 
   return (
     <View>
-      {/* Tổng quan + hàng nút chọn loại yêu cầu */}
+      {/* Tổng quan */}
       <View style={st.head}>
         <View style={{ flex: 1 }}>
           <Text style={st.big}>{total ? `${total} yêu cầu đang chờ` : 'Đã xử lý hết'}</Text>
           <Text style={st.sub}>Yêu cầu người dùng gửi lên quản trị viên — chọn từng loại để xử lý.</Text>
         </View>
-        <RefreshButton onPress={refresh} />
+        <RefreshButton onPress={reloadAll} label="Làm mới danh sách yêu cầu" />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.chips}>
-        <Chip on={filter === 'all'} label="Tất cả" n={total} onPress={() => setFilter('all')} />
-        {TYPES.map(([k, label]) => <Chip key={k} on={filter === k} label={label} n={counts[k]} onPress={() => setFilter(k)} />)}
-      </ScrollView>
 
-      {filter !== 'all' && counts[filter] === 0 && filter !== 'resets' && filter !== 'late' ? (
-        <Card><Hint>Không có yêu cầu "{TYPES.find((t) => t[0] === filter)?.[1]}" nào đang chờ.</Hint></Card>
-      ) : null}
+      {/* Khay chọn loại yêu cầu: tách hẳn khỏi phần nội dung bên dưới */}
+      <View style={st.tray}>
+        <Text style={st.trayLabel}>LOẠI YÊU CẦU</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.chips}>
+          <Chip on={filter === 'all'} label="Tất cả" n={total} onPress={() => setFilter('all')} />
+          <View style={st.chipSep} />
+          {TYPES.map(([k, label]) => <Chip key={k} on={filter === k} label={label} n={counts[k]} onPress={() => setFilter(k)} />)}
+        </ScrollView>
+      </View>
 
-      {show('accounts') ? <PendingAccounts device={device} onDone={refresh} /> : null}
-      {show('cards') ? <PendingCards device={device} onDone={refresh} /> : null}
-      {show('controls') ? <ControlRequestsCard device={device} /> : null}
-      {show('late') ? <LateRequests device={device} onChange={refresh} /> : null}
-      {show('deposits') ? <PendingDeposits device={device} onDone={refresh} /> : null}
-      {show('refunds') ? <AdminRefunds device={device} /> : null}
-      {show('resets') ? <ResetBlock device={device} /> : null}
+      {/* Tiêu đề phần nội dung của loại đang chọn */}
+      <View style={st.secHead}>
+        <View style={st.secBar} />
+        <View style={{ flex: 1 }}>
+          <Text style={st.secTitle}>{curTitle}</Text>
+          <Text style={st.secDesc}>{curDesc}</Text>
+        </View>
+        <View style={[st.secCount, curCount > 0 && st.secCountOn]}>
+          <Text style={[st.secCountText, curCount > 0 && { color: colors.red }]}>{curCount > 0 ? `${curCount} chờ` : 'Trống'}</Text>
+        </View>
+      </View>
 
-      {filter === 'all' && total === 0 ? (
-        <Card><Hint>Không có yêu cầu nào đang chờ. Yêu cầu mới sẽ hiện ở đây và trên chuông thông báo.</Hint></Card>
-      ) : null}
-      {filter === 'all' && empty.length && total > 0 ? (
-        <Text style={st.none}>Không có yêu cầu: {empty.map((t) => t[1]).join(' · ')}</Text>
-      ) : null}
+      <View key={tick}>
+        {filter !== 'all' && counts[filter] === 0 && filter !== 'resets' && filter !== 'late' ? (
+          <Card><Hint>Không có yêu cầu "{cur?.[1]}" nào đang chờ.</Hint></Card>
+        ) : null}
+
+        {show('accounts') ? <PendingAccounts device={device} onDone={refresh} /> : null}
+        {show('cards') ? <PendingCards device={device} onDone={refresh} /> : null}
+        {show('controls') ? <ControlRequestsCard device={device} /> : null}
+        {show('late') ? <LateRequests device={device} onChange={refresh} /> : null}
+        {show('deposits') ? <PendingDeposits device={device} onDone={refresh} /> : null}
+        {show('refunds') ? <AdminRefunds device={device} /> : null}
+        {show('resets') ? <ResetBlock device={device} /> : null}
+
+        {filter === 'all' && total === 0 ? (
+          <Card><Hint>Không có yêu cầu nào đang chờ. Yêu cầu mới sẽ hiện ở đây và trên chuông thông báo.</Hint></Card>
+        ) : null}
+        {filter === 'all' && empty.length && total > 0 ? (
+          <Text style={st.none}>Không có yêu cầu: {empty.map((t) => t[1]).join(' · ')}</Text>
+        ) : null}
+      </View>
     </View>
   );
 }
 
 function Chip({ on, label, n, onPress }) {
   return (
-    <Pressable onPress={onPress} style={[st.chip, on && st.chipOn]}>
+    <Pressable onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: on }}
+      style={({ hovered, pressed }) => [st.chip, (hovered || pressed) && !on && st.chipHover, on && st.chipOn]}>
       <Text style={[st.chipText, on && { color: '#FFFFFF' }]}>{label}</Text>
       {n > 0 ? <View style={[st.badge, on && { backgroundColor: '#FFFFFF' }]}><Text style={[st.badgeText, on && { color: colors.red }]}>{n > 99 ? '99+' : n}</Text></View> : null}
     </Pressable>
@@ -216,9 +244,22 @@ const st = {
   head: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   big: { color: colors.text, fontSize: 20, fontWeight: '900' },
   sub: { color: colors.muted, fontSize: 13, marginTop: 2 },
-  chips: { gap: 8, paddingBottom: 14 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9 },
+  // Khay chứa hàng nút loại yêu cầu (nền riêng + viền -> tách khỏi nội dung)
+  tray: { backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.line, borderRadius: 18, paddingTop: 10, paddingBottom: 10, paddingHorizontal: 10, marginBottom: 16 },
+  trayLabel: { color: colors.faint, fontSize: 10.5, fontWeight: '900', letterSpacing: 1.2, marginLeft: 4, marginBottom: 8 },
+  chips: { gap: 8, alignItems: 'center', paddingRight: 4 },
+  chipSep: { width: 1, height: 24, backgroundColor: colors.line, marginHorizontal: 2 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 9, outlineStyle: 'none' },
+  chipHover: { borderColor: colors.accent },
   chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  // Tiêu đề phần nội dung
+  secHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.line },
+  secBar: { width: 4, alignSelf: 'stretch', borderRadius: 2, backgroundColor: colors.accent },
+  secTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
+  secDesc: { color: colors.muted, fontSize: 12.5, marginTop: 2 },
+  secCount: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.line },
+  secCountOn: { backgroundColor: colors.redSoft, borderColor: colors.redLine },
+  secCountText: { color: colors.muted, fontWeight: '800', fontSize: 12 },
   chipText: { color: colors.text, fontWeight: '800', fontSize: 13 },
   badge: { minWidth: 20, height: 20, borderRadius: 10, backgroundColor: colors.red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
   badgeText: { color: '#FFFFFF', fontWeight: '900', fontSize: 11 },

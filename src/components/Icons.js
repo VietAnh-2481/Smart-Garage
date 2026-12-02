@@ -3,8 +3,8 @@
 //   HomeIcon (ngôi nhà) · ParkingIcon (chữ P trong ô) · BellIcon (chuông)
 //   PinIcon (ghim vị trí bản đồ) · UserIcon (người đại diện kiểu Facebook) · WalletIcon (ví — thanh toán)
 // =====================================================================
-import React from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, Platform, Pressable, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { colors } from '../theme';
 
@@ -173,23 +173,67 @@ export function GearIcon({ size = 22, color = '#fff' }) {
   );
 }
 
-// Mũi tên xoay tròn "làm mới" (vẽ bằng SVG, nét theo bộ Lucide — giấy phép ISC)
+// Hai mũi tên đuổi nhau thành vòng tròn "làm mới" (SVG, nét theo bộ Lucide — giấy phép ISC)
 export function RefreshIcon({ size = 18, color = '#fff', strokeWidth = 2.2 }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-      <Path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+      <Path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
       <Path d="M21 3v5h-5" />
+      <Path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+      <Path d="M8 16H3v5" />
     </Svg>
   );
 }
 
-// Nút làm mới dùng chung: icon xoay tròn trong ô bo tròn; đang tải -> vòng quay
+// Nút làm mới dùng chung: nút tròn nổi (nền trắng, viền mảnh, bóng đổ)
+//   - Rê chuột: nút nhấc lên, bóng đậm hơn, icon đổi màu nhấn · Bấm: lún xuống
+//   - Bấm -> icon quay cho tới khi tải xong (onPress trả Promise thì chờ Promise), quay ít nhất 1 vòng
+//   - loading (tuỳ chọn): màn hình tự báo đang tải -> icon cũng quay
 export function RefreshButton({ onPress, loading = false, color = colors.accent, size = 18, label = 'Làm mới', style }) {
+  const [busy, setBusy] = useState(false);
+  const spin = useRef(new Animated.Value(0)).current;
+  const loop = useRef(null);
+  const spinning = busy || loading;
+  const native = Platform.OS !== 'web';
+
+  useEffect(() => {
+    if (spinning) {
+      spin.setValue(0);
+      loop.current = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 800, easing: Easing.linear, useNativeDriver: native }));
+      loop.current.start();
+    } else if (loop.current) {
+      loop.current.stop(); loop.current = null;
+      // quay nốt tới hết vòng cho mượt rồi mới dừng
+      Animated.timing(spin, { toValue: 1, duration: 250, easing: Easing.out(Easing.quad), useNativeDriver: native }).start(() => spin.setValue(0));
+    }
+  }, [spinning, spin, native]);
+  useEffect(() => () => loop.current && loop.current.stop(), []);
+
+  const press = async () => {
+    if (spinning) return;
+    setBusy(true);
+    const minSpin = new Promise((r) => setTimeout(r, 800));
+    try { await Promise.all([Promise.resolve(onPress && onPress()), minSpin]); } catch (e) { await minSpin; } finally { setBusy(false); }
+  };
+  const rotate = spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  const box = size + 20;
   return (
-    <Pressable onPress={onPress} disabled={loading} hitSlop={8} accessibilityRole="button" accessibilityLabel={label}
-      style={({ pressed, hovered }) => [{ width: size + 14, height: size + 14, borderRadius: (size + 14) / 2, alignItems: 'center', justifyContent: 'center' },
-        (pressed || hovered) && { backgroundColor: colors.accentSoft }, pressed && { opacity: 0.7 }, style]}>
-      {loading ? <ActivityIndicator size="small" color={color} /> : <RefreshIcon size={size} color={color} />}
+    <Pressable onPress={press} hitSlop={6} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ busy: spinning }}
+      style={({ pressed, hovered }) => [rb.btn, { width: box, height: box, borderRadius: box / 2 },
+        (hovered || spinning) && rb.lift, pressed && rb.press, style]}>
+      {({ hovered, pressed }) => (
+        <Animated.View style={{ transform: [{ rotate }] }}>
+          <RefreshIcon size={size} color={hovered || pressed || spinning ? colors.accentDark : color} strokeWidth={2.3} />
+        </Animated.View>
+      )}
     </Pressable>
   );
 }
+
+const rb = {
+  btn: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, outlineStyle: 'none',
+    shadowColor: '#0E1A2E', shadowOpacity: 0.10, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3,
+    transitionProperty: 'transform, box-shadow, border-color', transitionDuration: '180ms' },
+  lift: { borderColor: colors.accentLine, shadowOpacity: 0.18, shadowRadius: 14, shadowOffset: { width: 0, height: 7 }, elevation: 7, transform: [{ translateY: -2 }] },
+  press: { shadowOpacity: 0.08, shadowRadius: 4, shadowOffset: { width: 0, height: 1 }, elevation: 1, transform: [{ translateY: 0 }, { scale: 0.94 }] },
+};

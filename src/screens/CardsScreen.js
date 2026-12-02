@@ -51,12 +51,12 @@ function CardsCloud({ device }) {
   const [users, setUsers] = useState([]);
   const [msg, setMsg] = useState(null);
 
-  const load = useCallback(() => {
-    api('/cards').then((r) => setCards(r.data)).catch((e) => setMsg({ err: true, text: e.message }));
-    api('/cards/unknown').then((r) => setUnknown(r.data)).catch(() => {});
-    api('/cards/access?limit=30').then((r) => setAccess(r.data)).catch(() => {});
-    if (admin) api('/auth/users').then((r) => setUsers(r.data.filter((u) => u.status === 'active'))).catch(() => {});
-  }, [api, admin]);
+  const load = useCallback(() => Promise.all([ // trả Promise -> nút làm mới quay tới khi tải xong
+    api('/cards').then((r) => setCards(r.data)).catch((e) => setMsg({ err: true, text: e.message })),
+    api('/cards/unknown').then((r) => setUnknown(r.data)).catch(() => {}),
+    api('/cards/access?limit=30').then((r) => setAccess(r.data)).catch(() => {}),
+    admin ? api('/auth/users').then((r) => setUsers(r.data.filter((u) => u.status === 'active'))).catch(() => {}) : null,
+  ]), [api, admin]);
   useEffect(() => { load(); }, [load]);
 
   // Có người quẹt thẻ (bản tin trạng thái đổi cardMessage) -> tải lại lịch sử ra vào
