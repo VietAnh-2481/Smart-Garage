@@ -27,8 +27,9 @@ export default function OffTimerCard({ device, field, name, disabled }) {
   const send = async (value, label) => {
     setMsg(null);
     try {
-      await device.control({ [field]: value }, label, 'HEN_GIO');
-      setMsg({ ok: true, text: value ? 'Đã hẹn ' + describeAt(new Date(value * 1000)) : 'Đã huỷ hẹn giờ' });
+      const r = await device.control({ [field]: value }, label, 'HEN_GIO');
+      if (r && r.pending) setMsg({ ok: true, text: 'Đã gửi yêu cầu hẹn giờ — chờ admin duyệt' });
+      else setMsg({ ok: true, text: value ? 'Đã hẹn ' + describeAt(new Date(value * 1000)) : 'Đã huỷ hẹn giờ' });
     } catch (e) {
       setMsg({ ok: false, text: e.message });
     }

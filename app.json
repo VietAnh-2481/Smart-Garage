@@ -2,7 +2,7 @@
   "expo": {
     "name": "Smart Garage",
     "slug": "SmartGarageApp",
-    "version": "1.0.0",
+    "version": "2.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -18,19 +18,27 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#051524",
+        "backgroundColor": "#102742",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "package": "com.smartgarage.app"
+      "package": "com.smartgarage.app",
+      "versionCode": 5,
+      "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "favicon": "./assets/favicon.png",
       "name": "SmartGarage",
       "shortName": "SmartGarage",
-      "themeColor": "#051524"
+      "themeColor": "#102742"
     },
-    "backgroundColor": "#051524",
+    "backgroundColor": "#102742",
     "plugins": [
       "expo-secure-store",
       [
@@ -38,12 +46,50 @@
         {
           "locationWhenInUsePermission": "SmartGarage dùng vị trí của bạn để chỉ đường tới nhà xe."
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "SmartGarage dùng camera để quét mã QR ở cổng.",
+          "recordAudioAndroidPermission": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "SmartGarage cần truy cập ảnh để đổi ảnh đại diện và gửi ảnh minh chứng báo bận."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#16305A",
+          "defaultChannel": "default"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#102742"
+        }
       ]
     ],
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#051524"
+    "extra": {
+      "eas": {
+        "projectId": "9795514f-efe6-400e-a170-f49e5f8f1a03"
+      }
+    },
+    "owner": "vanhne1611",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/9795514f-efe6-400e-a170-f49e5f8f1a03",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }

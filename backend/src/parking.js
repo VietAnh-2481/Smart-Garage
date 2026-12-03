@@ -27,12 +27,15 @@ const DEFAULT_PRICING = {
   graceMinutes: 15,     // trả xong có 15 phút để ra cổng
   holdMinutes: 30,      // giữ chỗ đã đặt trước giờ bắt đầu 30 phút (không xếp xe khác vào)
   adminFree: true,      // thẻ quản trị viên không tính phí
-  depositOverHours: 24, // giữ chỗ dài hơn 24 giờ phải đặt cọc
+  depositOverHours: 5,  // giữ chỗ dài hơn 5 giờ phải đặt cọc (trả cọc xong mới nhận chỗ)
   depositPercent: 30,   // cọc = 30% phí ước tính của cả khoảng giữ chỗ
   depositMinutes: 30,   // có 30 phút để chuyển cọc, quá hạn tự huỷ lượt đặt
   maxDays: 7,           // giữ chỗ tối đa 7 ngày
+  noShowMinutes: 60,    // quá giờ bắt đầu 60 phút chưa tới -> mất chỗ (và mất cọc), chỗ trả lại cho người khác
   wrongGraceMinutes: 5, // đỗ sai vào chỗ người khác cần: có 5 phút để chuyển
   wrongPenalty: 20000,  // quá hạn vẫn sai chỗ -> cộng phạt vào phí gửi xe
+  exitCheckMinutes: 3,  // quẹt ra rồi mà sau 3 phút ô đỗ vẫn có xe -> mở lại lượt gửi (chống quẹt ra để lại xe)
+  entryMinutes: 2,      // cổng mở cho xe vào: có 2 phút để đỗ vào chỗ (trong lúc đó xe sau phải đợi)
 };
 
 // Tài khoản nhận tiền mặc định: ví MoMo của chủ bãi (đọc từ mã QR VietQR của MoMo)
@@ -123,6 +126,8 @@ const CODE_RE = /SG[A-HJ-NP-Z2-9]{6}/;
 async function notice(userId, level, title, body, target = 'booking') {
   await query('INSERT INTO notices (user_id, level, title, body, target) VALUES ($1,$2,$3,$4,$5)',
     [userId || null, level, title.slice(0, 120), body.slice(0, 400), target]);
+  // Đẩy thêm về điện thoại (app tắt vẫn nhận); lỗi gửi không làm hỏng luồng chính
+  await require('./push').sendPush(userId || null, { title, body, target, level }).catch(() => {});
 }
 async function logEvent(type, msg, uid = null) {
   await query('INSERT INTO events (type, msg, uid) VALUES ($1, $2, $3)', [type, msg.slice(0, 300), uid]);
@@ -133,6 +138,23 @@ async function oled(l1, l2 = '', { alert = false, open = false } = {}) {
   if (alert) cmd.noticeAlert = true;
   if (open) cmd.door = 'OPEN';
   try { await publishOnce(config.topics.cmdControl, cmd); return true; } catch (e) { console.error('[PARKING] MQTT', e.message); return false; }
+}
+
+// Màn hình cổng hiện MÃ QR THANH TOÁN (VietQR) để quét bằng app ngân hàng ngay tại cổng.
+//   payload toàn chữ HOA + số -> mã QR chế độ chữ-số, ~37x37 ô, vừa màn 128x64.
+async function payScreen(pay) {
+  if (!pay || !(pay.amount > 0)) return null;
+  const cfg = await getPayment();
+  const qr = vietQr(cfg, pay.amount, payContent(cfg, pay.code));
+  return { qr: qr.replace(/"/g, ''), amt: ascii(fmtVnd(pay.amount)), code: pay.code }; // giữ nguyên từng ký tự (CRC đã tính trên chuỗi gốc)
+}
+async function oledPay(pay, title = 'QUET DE TRA') {
+  const ps = await payScreen(pay);
+  if (!ps) return false;
+  try {
+    await publishOnce(config.topics.cmdControl, { payQr: ps.qr, payAmt: ps.amt, payCode: ps.code, payTitle: title });
+    return true;
+  } catch (e) { console.error('[PARKING] MQTT', e.message); return false; }
 }
 
 async function readState() {
@@ -194,7 +216,7 @@ async function handleAccess({ userId, role, name, uid = null, via = 'card' }) {
 
   // Lượt đang mở của chủ tài khoản (thẻ không có chủ thì theo mã thẻ)
   let [open] = userId
-    ? await query(`SELECT * FROM parking_sessions WHERE user_id = $1 AND status = 'parked' ORDER BY id DESC LIMIT 1`, [userId])
+    ? await query(`SELECT * FROM parking_sessions WHERE user_id = $1 AND status = 'parked' AND guest = false ORDER BY id DESC LIMIT 1`, [userId])
     : await query(`SELECT * FROM parking_sessions WHERE card_uid = $1 AND status = 'parked' ORDER BY id DESC LIMIT 1`, [uid]);
 
   // Lượt cũ mà xe đã rời chỗ (theo đuôi xe khác ra ngoài) -> trả nốt rồi mới được vào lại
@@ -204,7 +226,7 @@ async function handleAccess({ userId, role, name, uid = null, via = 'card' }) {
       await query('UPDATE parking_sessions SET exit_requested_at = now() WHERE id = $1', [open.id]);
       await notice(userId, 'danger', 'Còn nợ phí gửi xe', `Lượt trước (mã ${open.code}) còn ${fmtVnd(b.due)} chưa thanh toán. Thanh toán trong app để mở cổng.`);
       await logEvent('XE_RA', `${name} (${how}): chưa thanh toán lượt trước ${fmtVnd(b.due)} (${open.code}) - không mở cổng`, evUid);
-      return { act: 'deny', kind: 'out', sessionId: open.id, l1: `CON NO ${fmtVnd(b.due)}`, l2: `CK noi dung ${open.code}` };
+      return { act: 'deny', kind: 'out', sessionId: open.id, l1: `CON NO ${fmtVnd(b.due)}`, l2: `CK noi dung ${open.code}`, pay: { amount: b.due, code: open.code } };
     }
     await query(`UPDATE parking_sessions SET status = 'closed', exited_at = vacated_at, fee = $2 WHERE id = $1`, [open.id, b.fee]);
     open = null;
@@ -217,14 +239,18 @@ async function handleAccess({ userId, role, name, uid = null, via = 'card' }) {
     if (b.due > 0) {
       await query('UPDATE parking_sessions SET exit_requested_at = now(), fee = $2 WHERE id = $1', [open.id, b.fee]);
       await notice(userId, 'danger', `Thanh toán ${fmtVnd(b.due)} để ra`,
-        `Đã gửi ${dur}. Quét mã QR thanh toán trong app (nội dung ${open.code}) — chuyển xong cổng tự mở.`);
+        `Đã gửi ${dur}. Quét mã QR thanh toán trên màn hình cổng hoặc trong app (nội dung ${open.code}) — chuyển xong cổng tự mở.`);
       await logEvent('XE_RA', `${name} ${how} ra: chưa thanh toán ${fmtVnd(b.due)} (${open.code}) - giữ cổng đóng`, evUid);
-      return { act: 'deny', kind: 'out', sessionId: open.id, l1: `PHI ${fmtVnd(b.due)}`, l2: `Thanh toan tren app - ND ${open.code}` };
+      return { act: 'deny', kind: 'out', sessionId: open.id, l1: `PHI ${fmtVnd(b.due)}`, l2: `Quet QR - ND ${open.code}`, pay: { amount: b.due, code: open.code } };
     }
-    await query(`UPDATE parking_sessions SET status = 'closed', exited_at = now(), fee = $2, via_out = $3 WHERE id = $1`, [open.id, b.fee, via]);
+    await query(
+      `UPDATE parking_sessions SET status = 'closed', exited_at = now(), fee = $2, via_out = $3,
+         exit_check_until = now() + make_interval(mins => $4), exit_confirmed = false WHERE id = $1`, [open.id, b.fee, via, p.exitCheckMinutes || 3]);
     await logEvent('XE_RA', `${name} ${how} ra khỏi bãi (${open.slot || '-'}) · ${dur} · ${b.free ? 'miễn phí' : 'đã thanh toán ' + fmtVnd(b.paid)}`, evUid);
-    await notice(userId, 'ok', 'Đã ra khỏi bãi', `Lượt ${open.code}: ${dur} · ${b.free ? 'miễn phí' : fmtVnd(b.paid)}. Hẹn gặp lại!`);
-    return { act: 'open', kind: 'out', sessionId: open.id, l1: 'TAM BIET', l2: b.free ? name : `Da thanh toan ${fmtVnd(b.paid)}` };
+    const xm = p.exitCheckMinutes || 3;
+    await notice(userId, 'ok', `Cổng đã mở — bạn có ${xm} phút để đưa xe ra`,
+      `Lượt ${open.code}: ${dur} · ${b.free ? 'miễn phí' : fmtVnd(b.paid)}. Sau ${xm} phút mà xe vẫn còn trong chỗ, lượt gửi được mở lại và tính phí tiếp.`);
+    return { act: 'open', kind: 'out', sessionId: open.id, minutes: xm, l1: 'TAM BIET', l2: `Moi ra trong ${xm} phut` };
   }
 
   // ----- XE VÀO -----
@@ -233,12 +259,12 @@ async function handleAccess({ userId, role, name, uid = null, via = 'card' }) {
       `SELECT code, fee - paid_amount AS due FROM parking_sessions WHERE user_id = $1 AND status = 'debt' ORDER BY id DESC LIMIT 1`, [userId]);
     if (debt && debt.due > 0) {
       await notice(userId, 'danger', 'Còn nợ phí gửi xe', `Bạn còn nợ ${fmtVnd(debt.due)} (mã ${debt.code}). Thanh toán trong app để được vào bãi.`);
-      return { act: 'deny', kind: 'in', l1: `CON NO ${fmtVnd(debt.due)}`, l2: `CK noi dung ${debt.code}` };
+      return { act: 'deny', kind: 'in', l1: `CON NO ${fmtVnd(debt.due)}`, l2: `CK noi dung ${debt.code}`, pay: { amount: debt.due, code: debt.code } };
     }
   }
   const [ahead] = await query(
     `SELECT id FROM parking_sessions WHERE status = 'parked' AND slot_status = 'pending' AND vacated_at IS NULL
-       AND entered_at > now() - interval '2 minutes' AND user_id IS DISTINCT FROM $1 LIMIT 1`, [userId]);
+       AND entered_at > now() - make_interval(mins => $2) AND user_id IS DISTINCT FROM $1 LIMIT 1`, [userId, p.entryMinutes || 2]);
   if (ahead) {
     await logEvent('XE_VAO', `${name} (${how}) phải đợi: xe trước chưa vào chỗ`, evUid);
     return { act: 'deny', kind: 'in', l1: 'VUI LONG DOI', l2: 'Xe truoc chua vao cho - thu lai sau it giay' };
@@ -278,10 +304,11 @@ async function handleAccess({ userId, role, name, uid = null, via = 'card' }) {
   }
   if (credit) await notice(userId, 'ok', `Đã trừ tiền cọc ${fmtVnd(credit)}`, `Tiền cọc lượt giữ chỗ được tính vào phí gửi xe lần này (mã ${code}).`);
   await logEvent('XE_VAO', `${name} ${how} vào bãi · chỉ định chỗ ${pick.slot}${pick.note ? ' (' + pick.note + ')' : ''}`, evUid);
-  await notice(userId, pick.reservedConflict ? 'warn' : 'info', `Mời đỗ vào chỗ ${pick.slot}`,
-    `${pick.note ? pick.note + '. ' : ''}Hệ thống sẽ báo khi xe đỗ đúng chỗ. Bắt đầu tính giờ từ bây giờ (mã ${code}).`);
+  const em = p.entryMinutes || 2;
+  await notice(userId, pick.reservedConflict ? 'warn' : 'info', `Cổng đã mở — bạn có ${em} phút để đỗ vào chỗ ${pick.slot}`,
+    `${pick.note ? pick.note + '. ' : ''}Bắt đầu tính giờ (mã ${code}): ${feeSummary(p)}. Đỗ sai chỗ quá ${p.wrongGraceMinutes} phút bị phạt ${fmtVnd(p.wrongPenalty)}.`);
   if (pick.reservedConflict) await notice(null, 'warn', 'Chỗ đã đặt bị chiếm', `${name} đặt chỗ nhưng chỗ đang có xe khác — đã chuyển sang ${pick.slot}.`);
-  return { act: 'open', kind: 'in', sessionId, slot: pick.slot, l1: `MOI DO VAO ${pick.slot}`, l2: pick.reservation ? 'Cho ban da dat' : `Ma ${code}` };
+  return { act: 'open', kind: 'in', sessionId, slot: pick.slot, minutes: em, l1: `MOI DO VAO ${pick.slot}`, l2: `Co ${em} phut de vao cho` };
 }
 
 // Quẹt thẻ RFID (ESP32 gọi /ingest/scan)
@@ -344,22 +371,50 @@ async function applyPayment(session, amount, method, ref, by = null, content = n
 
   if (!enough) {
     await notice(session.user_id, 'warn', 'Chưa đủ tiền', `Đã nhận ${fmtVnd(amount)}, còn thiếu ${fmtVnd(need - paid)} cho lượt ${session.code}.`);
+    // Xe đang đợi ở cổng -> màn hình cổng hiện mã QR cho phần còn thiếu
+    if (session.exit_requested_at && Date.now() - new Date(session.exit_requested_at).getTime() < 10 * 60000) {
+      oledPay({ amount: need - paid, code: session.code }, 'CON THIEU').catch(() => {});
+    }
     return { paid: false, remaining: need - paid };
   }
   // Xe đang đợi ở cổng (quét thẻ ra trong 10 phút qua) -> mở cổng luôn
   const waiting = session.status === 'parked' && !session.vacated_at && session.exit_requested_at
     && Date.now() - new Date(session.exit_requested_at).getTime() < 10 * 60000;
   if (waiting) {
-    const ok = await oled('DA THANH TOAN', 'Moi xe ra - Tam biet', { open: true });
+    const xm = p.exitCheckMinutes || 3;
+    const ok = await oled('THANH CONG', `Moi ra trong ${xm} phut`, { open: true });
     if (ok) {
-      await query(`UPDATE parking_sessions SET status = 'closed', exited_at = now(), fee = $2 WHERE id = $1`, [session.id, paid]);
+      await query(
+        `UPDATE parking_sessions SET status = 'closed', exited_at = now(), fee = $2,
+           exit_check_until = now() + make_interval(mins => $3), exit_confirmed = false WHERE id = $1`, [session.id, paid, xm]);
       await logEvent('XE_RA', `${who} đã thanh toán ${fmtVnd(paid)} (${session.code}) · cổng tự mở`, session.card_uid);
-      await notice(session.user_id, 'ok', 'Đã thanh toán — cổng đã mở', `Đã nhận ${fmtVnd(amount)} cho lượt ${session.code}. Mời bạn ra, hẹn gặp lại!`);
+      await notice(session.user_id, 'ok', `Thanh toán thành công — bạn có ${xm} phút để ra`,
+        `Đã nhận ${fmtVnd(amount)} cho lượt ${session.code}, cổng đã mở. Sau ${xm} phút mà xe vẫn trong chỗ, lượt gửi được mở lại và tính phí tiếp.`);
       return { paid: true, opened: true };
     }
   }
   await notice(session.user_id, 'ok', 'Đã nhận thanh toán', `Đã nhận ${fmtVnd(amount)} cho lượt ${session.code}. Quét thẻ ở cổng trong ${p.graceMinutes} phút để ra.`);
   return { paid: true, opened: false };
+}
+
+// ---------------------------------------------------------------------
+// HOÀN TIỀN CỌC: tạo yêu cầu cho admin chuyển trả (mỗi lượt giữ chỗ hoàn tối đa 1 lần)
+//   Người dùng chưa lưu tài khoản nhận hoàn -> nhắc nhập trong trang Bãi đỗ & đặt chỗ
+// ---------------------------------------------------------------------
+async function createRefund(r, amount, reason) {
+  if (!(amount > 0)) return null;
+  const rows = await query(
+    `INSERT INTO refunds (reservation_id, user_id, amount, reason, code) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (reservation_id) WHERE reservation_id IS NOT NULL DO NOTHING RETURNING id`,
+    [r.id, r.user_id, amount, reason, r.deposit_code || ('R' + r.id)]);
+  if (!rows.length) return null;
+  const [u] = await query('SELECT refund_account, full_name, username FROM users WHERE id = $1', [r.user_id]);
+  await notice(r.user_id, 'info', `Sẽ hoàn ${fmtVnd(amount)} tiền cọc`,
+    u && u.refund_account ? `${reason}. Quản trị viên sẽ chuyển trả vào tài khoản bạn đã lưu.`
+      : `${reason}. Hãy nhập tài khoản nhận hoàn cọc ở trang Bãi đỗ & đặt chỗ để được chuyển trả.`, 'booking');
+  await notice(null, 'warn', `Cần hoàn cọc ${fmtVnd(amount)} · ${r.deposit_code || ''}`,
+    `${(u && (u.full_name || u.username)) || 'Người dùng'} — ${reason}. Vào Xử lý yêu cầu → Hoàn cọc để chuyển trả.`, 'requests');
+  return rows[0].id;
 }
 
 // ---------------------------------------------------------------------
@@ -395,8 +450,8 @@ async function applyDeposit(r, amount, method, ref, by = null, content = null) {
   } else if (!enough) {
     await notice(r.user_id, 'warn', 'Tiền cọc chưa đủ', `Đã nhận ${fmtVnd(paid)}/${fmtVnd(r.deposit_amount)} cho lượt ${r.deposit_code}.`, 'booking');
   } else {
-    await notice(r.user_id, 'danger', 'Lượt giữ chỗ đã hết hạn', `Tiền cọc tới sau khi lượt đặt đã huỷ và chỗ đã có người khác giữ. Quản trị viên sẽ hoàn ${fmtVnd(paid)}.`, 'booking');
-    await notice(null, 'warn', `Hoàn cọc ${fmtVnd(paid)} · ${r.deposit_code}`, 'Cọc tới muộn, chỗ đã có người khác giữ — cần hoàn tiền cho người dùng.', 'booking');
+    await notice(r.user_id, 'danger', 'Lượt giữ chỗ đã hết hạn', `Tiền cọc tới sau khi lượt đặt đã huỷ và chỗ đã có người khác giữ.`, 'booking');
+    await createRefund({ ...r, deposit_paid: paid }, paid, 'Cọc tới sau khi lượt đặt đã hết hạn, chỗ đã có người khác giữ');
   }
   return { status, paid, enough };
 }
@@ -417,6 +472,7 @@ async function checkSlots(prev, next) {
       // Xe rời chỗ -> ghi mốc để tính phí tới đây. Xe đang đỗ SAI chỗ thì coi là đang chuyển chỗ.
       await query(`UPDATE parking_sessions SET parked_slot = NULL WHERE status = 'parked' AND parked_slot = $1 AND slot_status = 'wrong'`, [sl]);
       await query(`UPDATE parking_sessions SET vacated_at = now() WHERE status = 'parked' AND parked_slot = $1 AND slot_status = 'ok' AND vacated_at IS NULL`, [sl]);
+      await query(`UPDATE parking_sessions SET exit_confirmed = true WHERE status = 'closed' AND parked_slot = $1 AND exit_confirmed = false AND exit_check_until IS NOT NULL`, [sl]);
       continue;
     }
     // Cảm biến chập chờn: xe vừa "rời" < 3 phút lại có xe -> coi như chưa rời
@@ -446,20 +502,13 @@ async function checkSlots(prev, next) {
          WHERE r.slot = $1 AND (r.status = 'active' OR (r.status = 'pending' AND r.deposit_due_at > now()))
            AND r.end_at > now() AND r.start_at < now() + interval '3 hours' AND r.user_id <> $2
          ORDER BY r.start_at LIMIT 1`, [sl, wrong.user_id || 0]);
-      if (!resv) {
-        // Không ai cần chỗ này -> ghi nhận luôn chỗ mới, không làm phiền khách
-        await query(`UPDATE parking_sessions SET slot = $2, slot_status = 'ok', parked_slot = $2 WHERE id = $1`, [wrong.id, sl]);
-        await notice(wrong.user_id, 'info', `Đã ghi nhận bạn đỗ ở ${sl}`, `Bạn được xếp ${wrong.slot} nhưng đỗ vào ${sl}. Chỗ ${sl} đang trống nên hệ thống ghi nhận chỗ mới — lần sau vui lòng đỗ đúng chỗ được chỉ định.`);
-        await logEvent('BAI_XE', `${who(wrong)} đỗ ${sl} thay vì ${wrong.slot} (chỗ trống, đã ghi nhận)`, wrong.card_uid);
-        continue;
-      }
       const p = await getPricing();
-      const t = new Date(resv.start_at).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' });
-      await query(`UPDATE parking_sessions SET slot_status = 'wrong', parked_slot = $2, wrong_since = now() WHERE id = $1`, [wrong.id, sl]);
+      const why = resv ? ` — chỗ này đã có người đặt lúc ${new Date(resv.start_at).toLocaleTimeString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' })}` : '';
+      await query(`UPDATE parking_sessions SET slot_status = 'wrong', parked_slot = $2, wrong_since = now(), wrong_reminded = false WHERE id = $1`, [wrong.id, sl]);
       const fine = p.enabled && p.wrongPenalty ? ` Sau ${p.wrongGraceMinutes} phút chưa chuyển sẽ bị phạt ${fmtVnd(p.wrongPenalty)}.` : '';
-      await notice(wrong.user_id, 'danger', `Đỗ sai chỗ! Chuyển sang ${wrong.slot} ngay`, `Xe của bạn đang ở ${sl} — chỗ này đã có người đặt lúc ${t}. Chỗ của bạn là ${wrong.slot}.${fine}`);
-      await notice(null, 'warn', `Xe đỗ sai chỗ ${sl}`, `${who(wrong)} được xếp ${wrong.slot} nhưng đỗ vào ${sl} (có người đặt lúc ${t}).`);
-      await logEvent('BAI_XE', `${who(wrong)} đỗ SAI chỗ: ở ${sl} (đã có người đặt), được xếp ${wrong.slot}`, wrong.card_uid);
+      await notice(wrong.user_id, 'danger', `Đỗ sai chỗ! Chuyển sang ${wrong.slot} ngay`, `Xe của bạn đang ở ${sl}${why}. Chỗ được chỉ định cho bạn là ${wrong.slot}.${fine}`);
+      await notice(null, 'warn', `Xe đỗ sai chỗ ${sl}`, `${who(wrong)} được xếp ${wrong.slot} nhưng đỗ vào ${sl}${why}.`);
+      await logEvent('BAI_XE', `${who(wrong)} đỗ SAI chỗ: ở ${sl}, được xếp ${wrong.slot}`, wrong.card_uid);
       await oled('DO SAI CHO!', `Chuyen sang ${wrong.slot} trong ${p.wrongGraceMinutes || 5} phut`, { alert: true });
       continue;
     }
@@ -478,9 +527,59 @@ async function checkSlots(prev, next) {
 
 // Xe vẫn đỗ sai chỗ quá hạn -> cộng tiền phạt (1 lần), báo app + còi OLED.
 // Gọi mỗi lần ESP32 gửi trạng thái lên (khoảng 30 giây một lần).
-async function enforceWrongSlots() {
+async function enforceWrongSlots(state) {
   const p = await getPricing();
+  // --- CẢNH BÁO TRỘM: xe rời chỗ đỗ > 3 phút (không quay lại) mà lượt gửi còn nợ phí -> nghi ra không trả tiền ---
+  const gone = await query(
+    `SELECT s.*, u.full_name, u.username, u.role FROM parking_sessions s LEFT JOIN users u ON u.id = s.user_id
+     WHERE s.status = 'parked' AND s.theft_at IS NULL AND s.vacated_at IS NOT NULL
+       AND s.vacated_at < now() - interval '3 minutes' AND s.vacated_at > now() - interval '2 hours'
+       AND (u.username IS NULL OR u.username NOT LIKE 'tc\\_%')`); // tài khoản kiểm thử tự động không bật cảnh báo thật
+  for (const s of gone) {
+    const b = billOf(s, p, s.role);
+    if (!(b.due > 0)) continue;
+    const marked = await query(`UPDATE parking_sessions SET theft_at = now(), theft_due = $2 WHERE id = $1 AND theft_at IS NULL RETURNING id`, [s.id, b.due]);
+    if (!marked.length) continue;
+    const who = s.guest ? `Khách của ${s.full_name || s.username}` : (s.full_name || s.username || 'Thẻ ' + (s.card_uid || '?'));
+    await logEvent('BAO_DONG', `CẢNH BÁO TRỘM: ${who} rời chỗ ${s.parked_slot || s.slot} khi chưa thanh toán ${fmtVnd(b.due)} (lượt ${s.code})`, s.card_uid);
+    await notice(null, 'danger', `Cảnh báo trộm: xe chưa thanh toán rời bãi`,
+      `${who} · lượt ${s.code} · chỗ ${s.parked_slot || s.slot} · còn nợ ${fmtVnd(b.due)}. Kiểm tra camera / cổng.`, 'parking');
+    await notice(s.user_id, 'danger', `Xe rời bãi khi chưa thanh toán ${fmtVnd(b.due)}`,
+      `Lượt ${s.code} chưa trả phí. Thanh toán ngay trong app (nội dung ${s.code}) để tránh bị ghi nợ và chặn lần vào sau.`, 'parking');
+    oled('CANH BAO', 'Xe chua thanh toan roi bai', { alert: true }).catch(() => {});
+  }
+  // --- Quẹt ra rồi mà xe vẫn nằm ở ô đỗ sau exitCheckMinutes -> mở lại lượt gửi, phí tính tiếp từ giờ vào ---
+  if (state) {
+    const due = await query(
+      `SELECT id, user_id, code, parked_slot, card_uid, guest FROM parking_sessions
+       WHERE status = 'closed' AND exit_confirmed = false AND exit_check_until IS NOT NULL AND exit_check_until < now()
+         AND exit_check_until > now() - interval '1 hour' AND parked_slot IS NOT NULL`);
+    for (const s of due) {
+      if (state[SENSOR_KEY[s.parked_slot]] === true) {
+        await query(`UPDATE parking_sessions SET status = 'parked', exited_at = NULL, exit_check_until = NULL, paid_at = NULL,
+          note = 'Quẹt ra nhưng xe chưa rời bãi - mở lại lượt' WHERE id = $1`, [s.id]);
+        await notice(s.user_id, 'danger', 'Xe chưa rời bãi — lượt gửi tiếp tục tính phí',
+          `Bạn đã quẹt ra (lượt ${s.code}) nhưng xe vẫn đỗ ở ${s.parked_slot}. Lượt gửi được mở lại, phí tính từ giờ vào ban đầu.`);
+        await notice(null, 'warn', `Quẹt ra nhưng xe vẫn ở ${s.parked_slot}`, `Lượt ${s.code} đã được mở lại để tính phí tiếp.`);
+        await logEvent('XE_RA', `Lượt ${s.code}: quẹt ra nhưng xe vẫn ở ${s.parked_slot} - mở lại lượt gửi`, s.card_uid);
+        await oled('XE CHUA ROI BAI', `Luot ${s.code} tiep tuc tinh phi`, { alert: true });
+      } else {
+        await query(`UPDATE parking_sessions SET exit_confirmed = true WHERE id = $1`, [s.id]);
+      }
+    }
+  }
   if (!p.enabled || !p.wrongPenalty) return;
+  // --- Nhắc lần 2 khi đã qua nửa thời gian cho phép mà vẫn đỗ sai chỗ ---
+  const remind = await query(
+    `UPDATE parking_sessions SET wrong_reminded = true
+     WHERE status = 'parked' AND slot_status = 'wrong' AND penalty = 0 AND wrong_reminded = false AND vacated_at IS NULL
+       AND wrong_since < now() - make_interval(secs => $1)
+     RETURNING user_id, code, slot, parked_slot`, [Math.round(p.wrongGraceMinutes * 30)]);
+  for (const r of remind) {
+    const left = Math.max(1, Math.ceil(p.wrongGraceMinutes / 2));
+    await notice(r.user_id, 'danger', `Nhắc lần 2: chuyển xe sang ${r.slot}`, `Xe lượt ${r.code} vẫn ở ${r.parked_slot || '?'}. Còn khoảng ${left} phút trước khi bị phạt ${fmtVnd(p.wrongPenalty)}.`);
+    await oled('DO SAI CHO!', `Con ${left} phut truoc khi bi phat`, { alert: true });
+  }
   const rows = await query(
     `UPDATE parking_sessions SET penalty = $1, paid_at = NULL
      WHERE status = 'parked' AND slot_status = 'wrong' AND penalty = 0 AND vacated_at IS NULL
@@ -494,8 +593,58 @@ async function enforceWrongSlots() {
   }
 }
 
+// Tóm tắt bảng giá để ghi vào thông báo
+function feeSummary(p) {
+  if (!p.enabled) return 'đang miễn phí';
+  return `${p.freeMinutes} phút đầu miễn phí, giờ đầu ${fmtVnd(p.firstPrice)}, mỗi giờ sau ${fmtVnd(p.nextPrice)}${p.dailyCap ? `, tối đa ${fmtVnd(p.dailyCap)}/ngày` : ''}`;
+}
+
+// ---------------------------------------------------------------------
+// NGƯỜI DÙNG MỞ CỔNG TỪ APP (cho người quen / khách)
+//   - Chưa có khách trong bãi -> tạo lượt gửi "khách" tính phí vào tài khoản người mở, chỉ định chỗ đỗ
+//   - Đang có khách trong bãi -> coi là mở cho khách ra: còn phí thì KHÔNG mở, trả xong mới mở
+//   Xe của chính chủ vẫn ra vào bằng thẻ hoặc mã QR ở cổng.
+// ---------------------------------------------------------------------
+async function handleAppDoor(user, name) {
+  const p = await getPricing();
+  const [g] = await query(
+    `SELECT * FROM parking_sessions WHERE user_id = $1 AND guest = true AND status = 'parked' ORDER BY id DESC LIMIT 1`, [user.id]);
+  if (g) {
+    const b = billOf(g, p, user.role);
+    if (b.due > 0) {
+      await query('UPDATE parking_sessions SET exit_requested_at = now(), fee = $2 WHERE id = $1', [g.id, b.fee]);
+      return { ok: false, status: 402, error: `Khách của bạn cần thanh toán ${fmtVnd(b.due)} (mã ${g.code}) trước khi mở cổng — thanh toán trong trang Gửi xe & thanh toán` };
+    }
+    await query(
+      `UPDATE parking_sessions SET status = 'closed', exited_at = now(), fee = $2, via_out = 'app',
+         exit_check_until = now() + make_interval(mins => $3), exit_confirmed = false WHERE id = $1`, [g.id, b.fee, p.exitCheckMinutes || 3]);
+    await logEvent('XE_RA', `${name} mở cổng từ app cho khách ra (lượt ${g.code}) · ${b.free ? 'miễn phí' : 'đã thanh toán ' + fmtVnd(b.paid)}`);
+    await notice(user.id, 'ok', `Cổng đã mở cho khách ra — có ${p.exitCheckMinutes || 3} phút`, `Lượt khách ${g.code} đã kết thúc. Khách có ${p.exitCheckMinutes || 3} phút để đưa xe ra khỏi chỗ.`);
+    return { ok: true, kind: 'out', l1: 'TAM BIET', l2: 'Khach cua ' + ascii(name) };
+  }
+  // Khách vào
+  const [ahead] = await query(
+    `SELECT id FROM parking_sessions WHERE status = 'parked' AND slot_status = 'pending' AND vacated_at IS NULL AND entered_at > now() - make_interval(mins => $1) LIMIT 1`, [p.entryMinutes || 2]);
+  if (ahead) return { ok: false, status: 409, error: 'Đang có xe khác vừa vào chưa đỗ — đợi ít giây rồi mở lại' };
+  const pick = await chooseSlot(null, p, await readState());
+  if (!pick.slot) return { ok: false, status: 409, error: pick.reason === 'BAI DAY' ? 'Bãi đang đầy, không mở cổng cho khách được' : 'Chỗ còn trống đã có người đặt trước' };
+  let code = newCode();
+  for (let i = 0; i < 3; i++) {
+    const rows = await query(
+      `INSERT INTO parking_sessions (code, user_id, slot, via_in, guest, note) VALUES ($1,$2,$3,'app',true,$4) ON CONFLICT (code) DO NOTHING RETURNING id`,
+      [code, user.id, pick.slot, 'Khách của ' + name]);
+    if (rows.length) break;
+    code = newCode();
+  }
+  await logEvent('XE_VAO', `${name} mở cổng từ app cho KHÁCH vào · chỉ định ${pick.slot} (lượt ${code})`);
+  await notice(user.id, 'warn', `Cổng đã mở cho khách — có ${p.entryMinutes || 2} phút để vào chỗ ${pick.slot}`,
+    `Lượt gửi xe của khách (mã ${code}) tính phí vào tài khoản của bạn: ${feeSummary(p)}. Khi khách ra, bấm mở cổng lại trong app.`);
+  await notice(null, 'info', `Khách của ${name} vào bãi`, `Mở cổng từ app, lượt ${code}, chỗ ${pick.slot}.`);
+  return { ok: true, kind: 'in', slot: pick.slot, code, l1: `MOI KHACH VAO ${pick.slot}`, l2: 'Khach cua ' + ascii(name) };
+}
+
 module.exports = {
-  enforceWrongSlots,
+  enforceWrongSlots, handleAppDoor, feeSummary, payScreen, oledPay, createRefund,
   SLOTS, DEFAULT_PRICING, DEFAULT_PAYMENT, CODE_RE, newCode, applyDeposit, payContent,
   getPricing, getPayment, saveSetting, autoConfirm,
   feeForMinutes, billOf, vietQr, crc16, fmtVnd, ascii,

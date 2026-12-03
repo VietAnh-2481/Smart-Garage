@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../config';
 import { colors } from '../theme';
 import AppearanceCard from '../components/AppearanceCard';
 import AppOptionsCard from '../components/AppOptionsCard';
+import UpdateCard from '../components/UpdateCard';
 
 const CONN_TEXT = {
   [ConnState.IDLE]: 'Chưa kết nối',
@@ -87,6 +88,7 @@ export default function SettingsScreen({ device, onModeChange, go }) {
     <View>
       <AppearanceCard />
       <AppOptionsCard go={go} />
+      <UpdateCard />
       {isAdmin(device) ? <Text style={{ color: colors.faint, fontSize: 12, fontWeight: '800', letterSpacing: 2.5, marginTop: 4, marginBottom: 8, marginLeft: 6 }}>QUẢN TRỊ HỆ THỐNG</Text> : null}
       {isAdmin(device) ? (
       <Card title="Chế độ kết nối" collapsible defaultOpen={device.mode === 'mqtt'}>
@@ -185,7 +187,7 @@ export function EditContact({ device, collapsible = true }) {
 
 // Admin: yêu cầu quên mật khẩu chưa gửi được mã tự động (người dùng dùng SĐT hoặc chưa cấu hình email)
 //   Bấm "Tạo mã" -> hiện mã 6 số -> nhắn cho người dùng qua SMS/Zalo theo SĐT đã đăng ký
-function ResetRequests({ device }) {
+export function ResetRequests({ device }) {
   const [rows, setRows] = useState([]);
   const [codes, setCodes] = useState({});
   const [err, setErr] = useState('');

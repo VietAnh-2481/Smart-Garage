@@ -25,7 +25,7 @@ Fill **Actual Result / Status / Evidence** when you run a case. Status: **Pass /
 | Title | Verify a user can log in with a valid account |
 | Priority | High |
 | Preconditions | Account `admin` exists and is active; phone has Internet. |
-| Test Data | Username `admin`, password `Admin@123` |
+| Test Data | Username `admin`, password = mật khẩu admin hiện tại (biến `ADMIN_PASS`, không ghi trong tài liệu) |
 | Test Steps | 1. Open the app.<br>2. Enter the test data on the "Đăng nhập" tab.<br>3. Tap "Đăng nhập". |
 | Expected Result | The dashboard opens within 5 seconds.<br>Header shows 3 green indicators: Máy chủ · Broker · ESP32. |
 | Actual Result | |
@@ -394,7 +394,7 @@ Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env
 | TC-API-009 | Verify self-registration must pass email verification: direct sign-up 400, no email 400, wrong code 400 | High | Pass |
 | TC-API-010 | Verify the admin approves the account and the client can log in | High | Pass |
 | TC-API-011 | Verify a client cannot use admin endpoints (403) | High | Pass |
-| TC-API-012 | Verify a client registers a card and only the admin can approve it; list is sent to the ESP32 | High | Pass |
+| TC-API-012 | Verify only an unknown card already scanned at the gate can be requested (unscanned 400), a second request for the same card is refused (409), only the admin can approve it, and the list is sent to the ESP32 | High | Pass |
 | TC-API-013 | Verify an invalid card UID is rejected (400) | Medium | Pass |
 | TC-API-014 | Verify a locked account loses access immediately (401 with an old token) | High | Pass |
 | TC-API-015 | Verify the admin cannot demote or lock themselves (400) | Medium | Pass |
@@ -415,8 +415,13 @@ Run: `cd backend` → `$env:BASE_URL="https://smart-garage-app.vercel.app"; $env
 | TC-API-030 | Verify avatar upload: invalid image 400, valid image saved in /me, delete works | Low | Pass |
 | TC-API-031 | Verify payment history: client sees own payments; receipt history with today/7-day/month totals is admin-only (403) | Medium | Pass |
 | TC-API-032 | Verify admin overview statistics: daily entries/exits/revenue for every day of the range, 24-hour distribution and totals; client 403 | Medium | Pass |
+| TC-API-033 | Verify late notice: short reason 400, valid request 201, duplicate 409, list admin-only; admin approval extends the hold time | Medium | Pass |
+| TC-API-034 | Verify user control becomes a request (202 pending, duplicate reused), user cannot approve (403), admin reject works, decided request cannot be approved again (409), user can cancel own pending request | High | Pass |
+| TC-API-035 | Verify push token API: invalid token 400, valid token saved for the logged-in account, no token without login (401), token removed on logout | Medium | Pass |
+| TC-API-036 | Verify deposit refund: invalid refund account 400, valid account saved (holder name upper-cased), user can list own refunds, only the admin can mark a refund as paid (403 for users) | High | Pass |
+| TC-API-037 | Verify refund dispute rules: short reason 400, cannot complain about another refund (409), users cannot settle or answer (403), admin must attach a receipt to settle and evidence to answer (400) | High | Pass |
 
-Evidence: terminal output `ℹ tests 32 · ℹ pass 32 · ℹ fail 0` (take a screenshot).
+Evidence: terminal output `ℹ tests 37 · ℹ pass 37 · ℹ fail 0` (take a screenshot).
 
 ---
 
@@ -463,7 +468,7 @@ Evidence: terminal output `ℹ tests 32 · ℹ pass 32 · ℹ fail 0` (take a sc
 | End-to-End (B) | 7 | 1 | 0 | 1 | 5 | 100 % |
 | Broker (C) | 6 | 2 | 0 | 0 | 4 | 100 % |
 | Firmware (D) | 5 | 2 | 0 | 0 | 3 | 100 % |
-| Backend API (E) | 32 | 32 | 0 | 0 | 0 | 100 % |
-| **Total** | **62** | **38** | **0** | **1** | **23** | **100 %** |
+| Backend API (E) | 37 | 37 | 0 | 0 | 0 | 100 % |
+| **Total** | **67** | **43** | **0** | **1** | **23** | **100 %** |
 
 Bugs: Major 1 found / 1 fixed · Minor 2 found / 2 fixed · Critical 0.

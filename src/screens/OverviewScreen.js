@@ -10,8 +10,10 @@
 //   Admin xem thêm: kết nối, bảng chân GPIO (thu gọn).
 // =====================================================================
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Image, Platform, Pressable, Text, View } from 'react-native';
+import { Alert, Animated, Easing, Image, Platform, Pressable, Text, View } from 'react-native';
 import { Card, FadeIn, HoverLift, Hint, isAdmin, Row, Tag, styles } from '../components/ui';
+import { ControlRequestsCard } from '../components/ControlRequests';
+import SensorCharts from '../components/SensorCharts';
 import AdminStats from '../components/AdminStats';
 import MiniChart from '../components/MiniChart';
 import { SvgXml } from 'react-native-svg';
@@ -53,8 +55,20 @@ export default function OverviewScreen({ device, go, wide }) {
   const full = s.slot !== null && s.slotsFree === 0; // bãi đã kín hết chỗ
   const doorMoving = s.door === 'OPENING' || s.door === 'CLOSING';
   const doorLocked = offline || busy || !s.door || doorMoving || (s.gate === true && isOpen);
-  const toggleDoor = () => run(() => device.control({ door: isOpen ? 'CLOSE' : 'OPEN' }, isOpen ? 'Đóng cửa gara' : tr('Mở cửa gara'), 'CUA'));
+  const doDoor = () => run(() => device.control({ door: isOpen ? 'CLOSE' : 'OPEN' }, isOpen ? 'Đóng cửa gara' : tr('Mở cửa gara'), 'CUA'));
+  // Người dùng mở cổng từ app = mở cho khách -> hỏi lại vì lượt gửi của khách tính phí vào tài khoản họ
+  const toggleDoor = () => {
+    if (isOpen || isAdmin(device) || device.mode !== 'backend') return doDoor();
+    Alert.alert('Xin mở cổng cho khách?',
+      'Xe của bạn hãy dùng thẻ hoặc mã QR ở cổng. Yêu cầu mở cổng sẽ gửi tới admin — admin duyệt thì cổng mới mở và tạo lượt gửi xe cho KHÁCH, phí tính vào tài khoản của bạn. Nếu khách của bạn đang trong bãi, lần mở này là cho khách ra (cần thanh toán trước).',
+      [{ text: 'Huỷ', style: 'cancel' }, { text: 'Gửi yêu cầu', onPress: doDoor }]);
+  };
   const toggleArm = () => run(() => device.security(!(s.armed || s.alarm)));
+  // Người dùng chỉ xem: thao tác thành yêu cầu gửi admin duyệt
+  const viewOnly = device.mode === 'backend' && !isAdmin(device);
+  const pm = device.pendingMore || {};
+  const reqTotal = (device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
+    + (pm.late || 0) + (pm.refunds || 0) + (pm.deposits || 0) + (pm.disputes || 0);
   const name = (device.user?.fullName || device.user?.username || '').trim().split(' ').pop();
   const hour = new Date().getHours();
   const greet = hour < 11 ? tr('Chào buổi sáng') : hour < 14 ? tr('Chào buổi trưa') : hour < 18 ? tr('Chào buổi chiều') : tr('Chào buổi tối');
@@ -64,7 +78,7 @@ export default function OverviewScreen({ device, go, wide }) {
       key: 'door', name: tr('Cửa gara'), fn: colors.fn.door, glyph: 'door',
       active: isOpen, running: doorMoving,
       state: { OPEN: tr('Đang mở'), CLOSED: tr('Đã đóng'), OPENING: tr('Đang mở...'), CLOSING: tr('Đang đóng...') }[s.door] || tr('Chưa có'),
-      hint: s.gate && isOpen ? tr('Có xe ở cửa') : isOpen ? tr('Tự đóng khi xe qua') : tr('Chạm để mở'),
+      hint: s.gate && isOpen ? tr('Có xe ở cửa') : isOpen ? tr('Tự đóng khi xe qua') : viewOnly ? 'Chạm để xin mở' : tr('Chạm để mở'),
       disabled: doorLocked, onPress: toggleDoor, onMore: () => go?.('cards'),
     },
     {
@@ -115,16 +129,20 @@ export default function OverviewScreen({ device, go, wide }) {
         </View>
       </View>
 
-      {device.user?.role === 'admin' && device.pendingCount > 0 ? (
-        <Pressable onPress={() => go?.('settings')} style={o.notice}>
+      {device.user?.role === 'admin' && reqTotal > 0 ? (
+        <Pressable onPress={() => go?.('requests')} style={o.notice}>
           <View style={o.noticeDot} />
-          <Text style={o.noticeText}>{device.pendingCount} yêu cầu đăng ký đang chờ duyệt</Text>
+          <Text style={o.noticeText}>{reqTotal} yêu cầu của người dùng đang chờ xử lý</Text>
           <Text style={o.noticeLink}>Xem ›</Text>
         </Pressable>
       ) : null}
 
+      {/* Admin: thống kê bãi xe (doanh thu, ra vào) đặt đầu trang */}
+      {isAdmin(device) && device.mode === 'backend' && device.api ? <AdminStats device={device} /> : null}
+
       <Hero s={s} wide={wide} offline={offline} isOpen={isOpen} onDoor={toggleDoor} doorLocked={doorLocked} busy={busy} />
       {error ? <Text style={o.error}>{error}</Text> : null}
+      {device.mode === 'backend' && device.api ? <ControlRequestsCard device={device} /> : null}
 
       {/* Ô chức năng */}
       <Text style={o.section}>{tr('Điều khiển nhanh')}</Text>
@@ -136,19 +154,16 @@ export default function OverviewScreen({ device, go, wide }) {
         ))}
       </View>
 
-      {/* Khí hậu + ra vào gần đây */}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 8 }}>
-        <HoverLift lift={4} outerStyle={{ flexGrow: 1, flexBasis: 340 }} style={o.panel}>
-          <View style={o.panelHead}>
-            <Text style={o.panelTitle}>{tr('Khí hậu trong nhà xe')}</Text>
-            <Tag text={s.fan ? tr('QUẠT ĐANG CHẠY') : tr('ỔN ĐỊNH')} on />
-          </View>
-          <View style={{ flexDirection: 'row', gap: 28, marginBottom: 14 }}>
-            <BigStat label={tr('Nhiệt độ')} value={s.temp === null ? '--' : Number(s.temp).toFixed(1)} unit="°C" warn={s.sensorError || s.temp >= s.onTemp} />
-            <BigStat label={tr('Độ ẩm')} value={s.hum === null ? '--' : String(Math.round(s.hum))} unit="%" />
-          </View>
+      {/* Biểu đồ sóng từng cảm biến (Cloud) */}
+      {device.mode === 'backend' && device.api ? <SensorCharts device={device} wide={wide} /> : (
+        <HoverLift lift={4} style={[o.panel, { marginTop: 8, marginBottom: 16 }]}>
+          <Text style={o.panelTitle}>{tr('Khí hậu trong nhà xe')}</Text>
           <MiniChart data={device.history} />
         </HoverLift>
+      )}
+
+      {/* Ra vào gần đây */}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
         <HoverLift lift={4} outerStyle={{ flexGrow: 1, flexBasis: 340 }} style={o.panel}>
           <View style={o.panelHead}>
             <Text style={o.panelTitle}>{tr('Ra vào gần đây')}</Text>
@@ -179,7 +194,6 @@ export default function OverviewScreen({ device, go, wide }) {
       {isAdmin(device) ? (
         <View style={{ marginTop: 16 }}>
           {/* Tổng quan ra vào + doanh thu (chỉ admin) */}
-          {device.mode === 'backend' && device.api ? <AdminStats device={device} /> : null}
           <Card title={tr('Kết nối')} collapsible defaultOpen={false}>
             {device.mode === 'backend' ? (
               <Row label="Máy chủ (Vercel)" sub={device.endpointLabel} right={<Tag text={device.apiOnline ? 'ĐÃ KẾT NỐI' : 'MẤT KẾT NỐI'} on={device.apiOnline} danger={!device.apiOnline} />} />

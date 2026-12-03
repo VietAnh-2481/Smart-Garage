@@ -6,13 +6,16 @@
 //   - Admin: xe đang trong bãi, xác nhận đã nhận tiền, cho ra / ghi nợ, bảng giá, tài khoản nhận tiền
 // =====================================================================
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, Text, TextInput, View } from 'react-native';
+import { Modal, Platform, Pressable, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
+import TransferBox from '../components/TransferBox';
 import { Button, Card, FadeIn, Hint, ShowMore, Toggle, isAdmin } from '../components/ui';
 import { colors } from '../theme';
 
 // Camera chỉ dùng trên điện thoại (web: quét bằng camera điện thoại mở link, hoặc nhập 6 số)
-const Cam = Platform.OS === 'web' ? null : require('expo-camera');
+// Web: chỉ quét được khi trình duyệt có BarcodeDetector (Chrome Android...); iPhone Safari thì dùng Camera của máy quét link trên cổng
+const WEB_SCAN = Platform.OS === 'web' && typeof window !== 'undefined' && 'BarcodeDetector' in window;
+const Cam = Platform.OS !== 'web' || WEB_SCAN ? require('expo-camera') : null;
 
 const vnd = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
 const hhmm = (d) => (d ? new Date(d).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '--:--');
@@ -24,7 +27,7 @@ const codeFrom = (text) => {
 };
 const copy = (t) => { try { if (Platform.OS === 'web') navigator.clipboard?.writeText(t); } catch { /* bỏ qua */ } };
 
-export default function ParkingScreen({ device, gateCode, clearGate }) {
+export default function ParkingScreen({ device, gateCode, clearGate, scanTick }) {
   const [me, setMe] = useState(null);
   const [err, setErr] = useState('');
   const admin = isAdmin(device);
@@ -39,12 +42,13 @@ export default function ParkingScreen({ device, gateCode, clearGate }) {
 
   return (
     <View style={{ maxWidth: 980, width: '100%', alignSelf: 'center' }}>
-      <GateCard device={device} onDone={load} initialCode={gateCode} clearInitial={clearGate} />
+      <GateCard device={device} onDone={load} initialCode={gateCode} clearInitial={clearGate} scanTick={scanTick} />
       {err ? <Hint style={{ color: colors.red }}>{err}</Hint> : null}
       {me ? (
         me.active.length ? me.active.map((s) => <Ticket key={s.id} s={s} payment={me.payment} pricing={me.pricing} device={device} onChange={load} />)
           : <NoTicket pricing={me.pricing} />
       ) : <Card><Hint>Đang tải...</Hint></Card>}
+      {me ? <FeeRules p={me.pricing} /> : null}
       {me && me.history.length ? <History list={me.history} /> : null}
       <MyPayments device={device} />
       {admin ? <AdminSessions device={device} /> : null}
@@ -58,7 +62,7 @@ export default function ParkingScreen({ device, gateCode, clearGate }) {
 // ---------------------------------------------------------------------
 // Mở cổng bằng mã QR / 6 số trên màn hình cổng
 // ---------------------------------------------------------------------
-function GateCard({ device, onDone, initialCode, clearInitial }) {
+function GateCard({ device, onDone, initialCode, clearInitial, scanTick }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState(null);
@@ -73,9 +77,18 @@ function GateCard({ device, onDone, initialCode, clearInitial }) {
       const r = await device.api('/parking/gate', { method: 'POST', body: { code: v } });
       const s = r.session;
       let title, body;
-      if (r.act === 'open' && r.kind === 'in') { title = `Cổng đã mở — mời đỗ vào ${r.slot}`; body = 'Bắt đầu tính giờ. Hệ thống sẽ báo khi xe đỗ đúng chỗ.'; }
-      else if (r.act === 'open') { title = 'Cổng đã mở — tạm biệt!'; body = s ? `Đã gửi ${dur(s.minutes)} · ${s.free ? 'miễn phí' : 'đã thanh toán ' + vnd(s.paid)}` : ''; }
-      else if (s && s.due > 0) { title = `Cần thanh toán ${vnd(s.due)} để ra`; body = 'Quét mã QR thanh toán bên dưới — chuyển xong cổng tự mở.'; }
+      const m = r.minutes;
+      if (r.act === 'open' && r.kind === 'in') {
+        title = `Cổng đã mở — bạn có ${m || 2} phút để đỗ vào ${r.slot}`;
+        body = 'Bắt đầu tính giờ. Xe sau phải đợi bạn vào chỗ; hệ thống sẽ báo khi xe đỗ đúng chỗ.';
+      } else if (r.act === 'open') {
+        title = `Cổng đã mở — bạn có ${m || 3} phút để đưa xe ra`;
+        body = (s ? `Đã gửi ${dur(s.minutes)} · ${s.free ? 'miễn phí' : 'đã thanh toán ' + vnd(s.paid)}. ` : '')
+          + 'Quá giờ mà xe vẫn trong chỗ thì lượt gửi được mở lại và tính phí tiếp.';
+      } else if (s && s.due > 0) {
+        title = `Cần thanh toán ${vnd(s.due)} để ra`;
+        body = 'Mã QR thanh toán đang hiện trên màn hình cổng và ở bên dưới — quét bằng app ngân hàng, chuyển xong cổng tự mở.';
+      }
       else { title = 'Chưa mở được cổng'; body = `${r.l1}${r.l2 ? ' · ' + r.l2 : ''}`; }
       setRes({ ok: r.act === 'open', title, body });
       setCode('');
@@ -84,6 +97,15 @@ function GateCard({ device, onDone, initialCode, clearInitial }) {
       setRes({ ok: false, title: e.message });
     } finally { setBusy(false); }
   }, [device, onDone]);
+
+  // Bấm "Quét QR" ở thanh dưới -> mở máy quét ngay (trình duyệt không quét được thì nhắc cách khác)
+  const lastTick = useRef(scanTick || 0);
+  useEffect(() => {
+    if (!scanTick || scanTick === lastTick.current) return;
+    lastTick.current = scanTick;
+    if (Cam) setScan(true);
+    else setRes({ ok: true, title: 'Quét mã QR trên cổng bằng Camera của điện thoại', body: 'Link trong mã sẽ tự mở app và gửi mã. Hoặc nhập 6 số dưới mã QR vào ô bên trên.' });
+  }, [scanTick]);
 
   // Mở app bằng link trong mã QR (camera điện thoại) -> tự gửi mã
   useEffect(() => {
@@ -99,12 +121,13 @@ function GateCard({ device, onDone, initialCode, clearInitial }) {
           <Text style={st.gateSub}>Quên thẻ? Quét mã QR trên màn hình cổng, hoặc nhập 6 số bên dưới mã.</Text>
         </View>
       </View>
+      {Cam ? (
+        <Pressable onPress={() => setScan(true)} style={({ pressed }) => [st.scanBtn, st.scanWide, pressed && { opacity: 0.85 }]}>
+          <QrGlyphSmall />
+          <Text style={st.scanText}>Quét mã QR</Text>
+        </Pressable>
+      ) : null}
       <View style={st.gateRow}>
-        {Cam ? (
-          <Pressable onPress={() => setScan(true)} style={({ pressed }) => [st.scanBtn, pressed && { opacity: 0.85 }]}>
-            <Text style={st.scanText}>Quét mã QR</Text>
-          </Pressable>
-        ) : null}
         <TextInput value={code} onChangeText={(t) => setCode(t.replace(/\D/g, '').slice(0, 6))} placeholder="Nhập 6 số trên cổng"
           placeholderTextColor="rgba(255,255,255,0.45)" keyboardType="number-pad" maxLength={6} onSubmitEditing={() => submit(code)}
           style={[st.codeInput, !code && { letterSpacing: 0, fontSize: 15, fontWeight: '600' }]} />
@@ -147,6 +170,18 @@ function Scanner({ onClose, onCode }) {
   );
 }
 
+// Khung ngắm nhỏ trong nút "Quét mã QR"
+function QrGlyphSmall() {
+  const c = (pos) => <View style={{ position: 'absolute', width: 6, height: 6, borderColor: '#1A1408', ...pos }} />;
+  return (
+    <View style={{ width: 18, height: 18 }}>
+      {c({ top: 0, left: 0, borderTopWidth: 2, borderLeftWidth: 2 })}{c({ top: 0, right: 0, borderTopWidth: 2, borderRightWidth: 2 })}
+      {c({ bottom: 0, left: 0, borderBottomWidth: 2, borderLeftWidth: 2 })}{c({ bottom: 0, right: 0, borderBottomWidth: 2, borderRightWidth: 2 })}
+      <View style={{ position: 'absolute', left: 3, right: 3, top: 8, height: 2, backgroundColor: '#1A1408' }} />
+    </View>
+  );
+}
+
 function QrGlyph() {
   const sq = (x, y) => <View key={x + '-' + y} style={{ position: 'absolute', left: x, top: y, width: 9, height: 9, borderWidth: 2.5, borderColor: colors.goldLight, borderRadius: 2 }} />;
   return (
@@ -172,6 +207,7 @@ const SLOT_STATUS = {
 };
 
 function Ticket({ s, payment, pricing, device, onChange }) {
+  const narrow = useWindowDimensions().width < 760; // QR xuống dòng nằm trên phần thông tin
   const [now, setNow] = useState(Date.now());
   const [claimMsg, setClaimMsg] = useState('');
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
@@ -191,7 +227,7 @@ function Ticket({ s, payment, pricing, device, onChange }) {
       {/* Phần đầu vé */}
       <View style={st.tHead}>
         <View style={{ flex: 1 }}>
-          <Text style={st.kicker}>{debt ? 'LƯỢT GỬI CÒN NỢ' : 'VÉ GỬI XE'}</Text>
+          <Text style={st.kicker}>{debt ? 'LƯỢT GỬI CÒN NỢ' : s.guest ? 'VÉ GỬI XE CỦA KHÁCH' : 'VÉ GỬI XE'}</Text>
           <Text style={st.tCode}>Mã {s.code}</Text>
         </View>
         <View style={st.slotBox}>
@@ -199,6 +235,8 @@ function Ticket({ s, payment, pricing, device, onChange }) {
           <Text style={st.slotBig}>{s.slot || '—'}</Text>
         </View>
       </View>
+      {s.guest ? <Text style={st.guestNote}>Bạn mở cổng từ app cho khách — phí tính vào tài khoản của bạn. Khi khách ra, bấm mở cổng lại trong app (thanh toán trước nếu có phí).</Text> : null}
+      {s.note && /chưa rời/.test(s.note) ? <Text style={[st.guestNote, { color: colors.red }]}>Đã quẹt ra nhưng xe chưa rời bãi nên lượt gửi được mở lại — phí tính từ giờ vào ban đầu.</Text> : null}
       {!debt ? (
         <View style={[st.statusBar, { backgroundColor: ss.bg }]}>
           <View style={[st.dot, { backgroundColor: ss.color }]} />
@@ -217,25 +255,16 @@ function Ticket({ s, payment, pricing, device, onChange }) {
       </View>
 
       {s.due > 0 ? (
-        <View style={st.payBox}>
-          <View style={st.qrWrap}>
-            <QRCode value={s.qr} size={196} backgroundColor="#FFFFFF" color="#0E1A2E" quietZone={10} />
-          </View>
-          <View style={{ flex: 1, minWidth: 220, gap: 8 }}>
-            <Text style={st.payKicker}>CẦN THANH TOÁN</Text>
-            <Text style={st.payAmount}>{vnd(s.due)}</Text>
-            <PayRow label="Nội dung CK" value={s.content || s.code} strong onCopy={() => copy(s.content || s.code)} />
-            <PayRow label="Nhận tiền" value={`${payment.bankLabel} · ${payment.accountName}`} />
-            <PayRow label="Số TK" value={payment.accountNo} onCopy={() => copy(payment.accountNo)} />
-            <Text style={st.steps}>
-              1. Mở app ngân hàng hoặc MoMo → Quét QR (đang dùng điện thoại này: chụp màn hình rồi chọn ảnh QR).{'\n'}
-              2. Giữ nguyên số tiền và nội dung <Text style={{ fontWeight: '900', color: colors.text }}>{s.content || s.code}</Text>.{'\n'}
-              3. {payment.autoConfirm ? 'Ngân hàng báo về là hệ thống tự xác nhận — nếu bạn đang ở cổng, cổng tự mở.' : 'Bấm "Tôi đã chuyển khoản" — quản trị viên xác nhận là cổng mở.'}
-            </Text>
-            {s.claimedAt || claimMsg ? <Text style={[st.claimed]}>{claimMsg || `Đã báo chuyển khoản lúc ${hhmm(s.claimedAt)} — chờ xác nhận`}</Text>
-              : <Button title="Tôi đã chuyển khoản" variant="primary" onPress={claim} />}
-          </View>
-        </View>
+        <TransferBox qr={s.qr} amount={s.due} kicker="CẦN THANH TOÁN"
+          bank={payment.bankLabel} accountNo={payment.accountNo} accountName={payment.accountName} content={s.content || s.code}
+          steps={[
+            'Mở app ngân hàng hoặc MoMo → chọn Quét QR. Đang dùng chính điện thoại này: chụp màn hình rồi chọn ảnh QR trong app ngân hàng.',
+            `Kiểm tra đúng người thụ hưởng ${payment.accountName}, số tiền ${vnd(s.due)}; giữ nguyên nội dung ${s.content || s.code}.`,
+            payment.autoConfirm ? 'Chuyển xong, ngân hàng báo về là hệ thống tự xác nhận — nếu bạn đang ở cổng, cổng tự mở.' : 'Chuyển xong bấm "Tôi đã chuyển khoản" — quản trị viên xác nhận là cổng mở.',
+          ]}>
+          {s.claimedAt || claimMsg ? <Text style={[st.claimed]}>{claimMsg || `Đã báo chuyển khoản lúc ${hhmm(s.claimedAt)} — chờ xác nhận`}</Text>
+            : <Button title="Tôi đã chuyển khoản" variant="primary" onPress={claim} />}
+        </TransferBox>
       ) : paidOk ? (
         <View style={[st.note, { backgroundColor: colors.greenSoft }]}>
           <Text style={[st.noteText, { color: colors.green }]}>Đã thanh toán {vnd(s.paid)} — quẹt thẻ hoặc quét QR ở cổng để ra trước {hhmm(graceEnd)}.</Text>
@@ -268,9 +297,35 @@ function PayRow({ label, value, strong, onCopy }) {
   );
 }
 
+// Bảng giá & quy định (luôn hiện cho người dùng biết các loại phí)
+function FeeRules({ p }) {
+  if (!p) return null;
+  const rows = p.enabled ? [
+    ['Phí gửi xe', `${p.freeMinutes} phút đầu miễn phí · giờ đầu ${vnd(p.firstPrice)} · mỗi giờ sau ${vnd(p.nextPrice)}${p.dailyCap ? ` · tối đa ${vnd(p.dailyCap)}/ngày` : ''}`],
+    ['Thời gian ra / vào', `Cổng mở cho xe vào: có ${p.entryMinutes || 2} phút để đỗ vào chỗ · cổng mở cho xe ra: có ${p.exitCheckMinutes || 3} phút để đưa xe ra`],
+    ['Ra cổng sau khi trả', `Trả xong có ${p.graceMinutes} phút để ra; quá giờ tính thêm phần chênh`],
+    ['Quẹt ra chưa trả', 'Màn hình cổng hiện mã QR thanh toán — quét bằng app ngân hàng, chuyển xong cổng tự mở'],
+    ['Đỗ sai chỗ', `Còi + app nhắc ngay, nhắc lại sau ${Math.ceil(p.wrongGraceMinutes / 2)} phút; quá ${p.wrongGraceMinutes} phút chưa chuyển phạt ${vnd(p.wrongPenalty)}`],
+    ['Quẹt ra mà để xe lại', `Sau ${p.exitCheckMinutes || 3} phút ô đỗ vẫn có xe -> lượt gửi mở lại, tính phí từ giờ vào ban đầu`],
+    ['Mở cổng cho khách', 'Xin mở cổng từ app (admin duyệt) tạo lượt gửi của khách, phí tính vào tài khoản người xin; khách ra cần thanh toán trước'],
+    [`Giữ chỗ trên ${p.depositOverHours ?? 5} giờ`, `Đặt cọc ${p.depositPercent ?? 30}% phí ước tính trong ${p.depositMinutes ?? 30} phút; cọc trừ vào phí khi xe tới`],
+    ['Chưa trả phí', 'Cổng không mở; ra bằng cách khác sẽ bị ghi nợ và chặn lần vào sau'],
+  ] : [['Phí gửi xe', 'Bãi xe đang miễn phí']];
+  return (
+    <Card title="Bảng giá & quy định" collapsible defaultOpen={false}>
+      {rows.map(([a, b], i) => (
+        <View key={a} style={[st.ruleRow, i === 0 && { borderTopWidth: 0 }]}>
+          <Text style={st.ruleA}>{a}</Text>
+          <Text style={st.ruleB}>{b}</Text>
+        </View>
+      ))}
+    </Card>
+  );
+}
+
 function NoTicket({ pricing }) {
   return (
-    <Card title="Bạn chưa gửi xe">
+    <Card title="Bạn chưa gửi xe" collapsible>
       <Text style={{ color: colors.muted, fontSize: 14, lineHeight: 21, marginBottom: 12 }}>
         Quẹt thẻ hoặc quét mã QR ở cổng để vào bãi — hệ thống tự chỉ định chỗ đỗ (ưu tiên chỗ bạn đã đặt) và bắt đầu tính giờ.
         Khi ra, quẹt lại thẻ / quét QR: thanh toán xong cổng mới mở.
@@ -362,7 +417,7 @@ function AdminPayments({ device }) {
   if (!d) return null;
   const s = d.summary || {};
   return (
-    <Card title="Lịch sử nhận tiền (quản trị)">
+    <Card title="Lịch sử nhận tiền (quản trị)" collapsible>
       <View style={st.sumRow}>
         <Sum label="Hôm nay" value={vnd(s.today)} />
         <Sum label="7 ngày" value={vnd(s.week)} />
@@ -409,7 +464,7 @@ function AdminSessions({ device }) {
   const live = d ? d.data.filter((s) => s.status !== 'closed') : [];
   const closed = d ? d.data.filter((s) => s.status === 'closed') : [];
   return (
-    <Card title="Quản lý bãi xe (quản trị)" right={d ? <Text style={st.today}>Hôm nay: {vnd(d.today.total)} · {d.today.n} giao dịch</Text> : null}>
+    <Card title="Quản lý bãi xe (quản trị)" collapsible right={d ? <Text style={st.today}>Hôm nay: {vnd(d.today.total)} · {d.today.n} giao dịch</Text> : null}>
       {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginBottom: 10, fontWeight: '600' }}>{msg.text}</Text> : null}
       {!d ? <Hint>Đang tải...</Hint> : !live.length ? <Hint>Bãi đang trống, không có lượt nào cần xử lý.</Hint> : live.map((s) => {
         const ss = SLOT_STATUS[s.slotStatus] || SLOT_STATUS.pending;
@@ -467,6 +522,7 @@ const PRICE_FIELDS = [
   ['freeMinutes', 'Miễn phí (phút đầu)'], ['firstPrice', 'Giờ đầu (đ)'], ['nextPrice', 'Mỗi giờ tiếp (đ)'],
   ['dailyCap', 'Tối đa / 24 giờ (đ, 0 = không)'], ['graceMinutes', 'Trả xong được ra trong (phút)'], ['holdMinutes', 'Giữ chỗ đã đặt trước giờ (phút)'],
   ['wrongGraceMinutes', 'Đỗ sai chỗ: hạn chuyển (phút)'], ['wrongPenalty', 'Phạt đỗ sai chỗ (đ, 0 = không phạt)'],
+  ['entryMinutes', 'Mở cổng vào: thời gian đỗ vào chỗ (phút)'], ['exitCheckMinutes', 'Mở cổng ra: thời gian đưa xe ra (phút)'],
 ];
 function PricingEditor({ device, onSaved }) {
   const [f, setF] = useState(null);
@@ -571,10 +627,11 @@ const st = {
   gateIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.08)', alignItems: 'center', justifyContent: 'center' },
   gateTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '900' },
   gateSub: { color: colors.onDarkMuted, fontSize: 13, marginTop: 2, lineHeight: 18 },
-  gateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 },
+  gateRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  scanWide: { marginTop: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
   scanBtn: { backgroundColor: colors.goldLight, borderRadius: 14, paddingHorizontal: 18, justifyContent: 'center', minHeight: 48 },
   scanText: { color: '#1A1408', fontWeight: '900', fontSize: 15 },
-  codeInput: { flex: 1, minWidth: 140, minHeight: 48, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(255,255,255,0.06)',
+  codeInput: { flex: 1, minWidth: 0, minHeight: 48, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(255,255,255,0.06)',
     color: '#FFFFFF', fontSize: 20, fontWeight: '800', letterSpacing: 6, paddingHorizontal: 14, textAlign: 'center' },
   openBtn: { backgroundColor: '#FFFFFF', borderRadius: 14, paddingHorizontal: 20, justifyContent: 'center', minHeight: 48 },
   openText: { color: colors.dark, fontWeight: '900', fontSize: 15 },
@@ -626,6 +683,11 @@ const st = {
   histMain: { color: colors.text, fontSize: 13.5, fontWeight: '700' },
   histSub: { color: colors.faint, fontSize: 12, marginTop: 2 },
   histFee: { color: colors.text, fontWeight: '900', fontSize: 13.5 },
+
+  guestNote: { color: colors.orange, fontSize: 12.5, fontWeight: '700', marginTop: 10, lineHeight: 18 },
+  ruleRow: { paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line },
+  ruleA: { color: colors.text, fontWeight: '800', fontSize: 13.5 },
+  ruleB: { color: colors.muted, fontSize: 13, marginTop: 2, lineHeight: 18 },
 
   // Lịch sử thanh toán / nhận tiền
   payItem: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line },

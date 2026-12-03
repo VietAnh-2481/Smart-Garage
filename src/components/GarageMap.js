@@ -46,7 +46,8 @@ function osmHtml(c) {
 var map=new maplibregl.Map({container:'m',style:'https://tiles.openfreemap.org/styles/liberty',center:[${c.lng},${c.lat}],zoom:16,
   attributionControl:{compact:true},dragRotate:false,pitchWithRotate:false,keyboard:false,fadeDuration:0});
 map.touchZoomRotate.disableRotation();
-var garage=null,me=null,target=null,places=[],loaded=false,pending=[];
+map.on('click',function(e){post({type:'click',lat:e.lngLat.lat,lng:e.lngLat.lng});});
+var origin=null,garage=null,me=null,target=null,places=[],loaded=false,pending=[];
 function el(h){var d=document.createElement('div');d.innerHTML=h;return d.firstChild;}
 function pinHtml(bg,fg,txt,size,label){return '<div class="mk">'+(label?'<div class="lbl">'+label+'</div>':'')+'<div class="pin" style="width:'+size+'px;height:'+size+'px;background:'+bg+'"><span style="color:'+fg+';font-size:'+Math.round(size*.45)+'px">'+txt+'</span></div></div>';}
 function put(old,lng,lat,h,anchor){if(old)old.remove();return new maplibregl.Marker({element:el(h),anchor:anchor||'bottom'}).setLngLat([lng,lat]).addTo(map);}
@@ -63,6 +64,8 @@ function handle(c){
     case 'me': me=put(me,c.lng,c.lat,'<div class="me"></div>','center'); break;
     case 'target': target=put(target,c.lng,c.lat,pinHtml('#C7363F','#fff','•',30,esc(c.label))); break;
     case 'clearTarget': if(target){target.remove();target=null;} break;
+    case 'origin': origin=put(origin,c.lng,c.lat,pinHtml('#16305A','#fff','A',30,esc(c.label))); break;
+    case 'clearOrigin': if(origin){origin.remove();origin=null;} break;
     case 'places':
       places.forEach(function(m){m.remove();}); places=[];
       (c.list||[]).forEach(function(p){places.push(put(null,p.lng,p.lat,'<div class="place">'+(p.icon||'•')+'<div class="tip">'+esc(p.label)+'</div></div>','center'));});
@@ -97,7 +100,7 @@ function googleHtml(c, key) {
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>${CSS}</style></head>
 <body><div id="m"></div><script>${BRIDGE}
-var G=null,garage=null,me=null,target=null,places=[],route=null,casing=null,queue=[];
+var G=null,origin=null,garage=null,me=null,target=null,places=[],route=null,casing=null,queue=[];
 window.gm_authFailure=function(){post({type:'error',msg:'Google Maps từ chối API key (kiểm tra key, giới hạn tên miền và đã bật thanh toán)'});};
 function svgPin(bg,fg,txt){var s='<svg xmlns="http://www.w3.org/2000/svg" width="36" height="46" viewBox="0 0 36 46"><path d="M18 45C18 45 3 28 3 17a15 15 0 0 1 30 0c0 11-15 28-15 28z" fill="'+bg+'" stroke="#fff" stroke-width="3"/><text x="18" y="23" font-family="Arial" font-size="16" font-weight="900" fill="'+fg+'" text-anchor="middle">'+txt+'</text></svg>';
   return {url:'data:image/svg+xml;charset=UTF-8,'+encodeURIComponent(s),scaledSize:new google.maps.Size(36,46),anchor:new google.maps.Point(18,45)};}
@@ -113,6 +116,8 @@ function handle(c){
     case 'garage': garage=mk(garage,c.lat,c.lng,svgPin('#0E1A2E','#D9BC7E','P'),c.label); break;
     case 'target': target=mk(target,c.lat,c.lng,svgPin('#C7363F','#ffffff','•'),c.label); break;
     case 'clearTarget': if(target){target.setMap(null);target=null;} break;
+    case 'origin': origin=mk(origin,c.lat,c.lng,svgPin('#16305A','#ffffff','A'),c.label); break;
+    case 'clearOrigin': if(origin){origin.setMap(null);origin=null;} break;
     case 'me': me=mk(me,c.lat,c.lng,{path:google.maps.SymbolPath.CIRCLE,scale:7,fillColor:'#2F7BF6',fillOpacity:1,strokeColor:'#ffffff',strokeWeight:3},'Vị trí của tôi'); break;
     case 'places':
       places.forEach(function(m){m.setMap(null);}); places=[];
@@ -133,6 +138,7 @@ window.handle=handle;
 window.initG=function(){
   G=new google.maps.Map(document.getElementById('m'),{center:{lat:${c.lat},lng:${c.lng}},zoom:16,disableDefaultUI:true,
     gestureHandling:'greedy',keyboardShortcuts:false,clickableIcons:false,mapTypeId:'roadmap'});
+  G.addListener('click',function(e){post({type:'click',lat:e.latLng.lat(),lng:e.latLng.lng()});});
   var q=queue;queue=[];q.forEach(handle);
 };
 var s=document.createElement('script');
@@ -143,12 +149,15 @@ post({type:'ready'});
 </script></body></html>`;
 }
 
-const GarageMap = forwardRef(function GarageMap({ center, style, provider = 'osm', googleKey, onError }, ref) {
+// onTap(lat, lng): người dùng chạm vào bản đồ (dùng để chọn điểm đi / điểm đến)
+const GarageMap = forwardRef(function GarageMap({ center, style, provider = 'osm', googleKey, onError, onTap }, ref) {
   const frame = useRef(null);
   const ready = useRef(false);
   const queue = useRef([]);
   const errRef = useRef(onError);
   errRef.current = onError;
+  const tapRef = useRef(onTap);
+  tapRef.current = onTap;
   const html = useRef(provider === 'google' && googleKey ? googleHtml(center, googleKey) : osmHtml(center)).current;
   // Web: nạp trang bản đồ qua blob URL (cùng origin với app). Không dùng srcdoc vì srcdoc có origin "null"
   // -> MapLibre không tạo được web worker để dựng bản đồ, Google cũng không nhận đúng tên miền của key.
@@ -167,6 +176,7 @@ const GarageMap = forwardRef(function GarageMap({ center, style, provider = 'osm
   const onMsgData = (d) => {
     if (d.type === 'ready') onReady();
     else if (d.type === 'error') errRef.current?.(d.msg);
+    else if (d.type === 'click') tapRef.current?.(d.lat, d.lng);
   };
   useImperativeHandle(ref, () => ({
     send(cmd) { if (ready.current) deliver(cmd); else queue.current.push(cmd); },

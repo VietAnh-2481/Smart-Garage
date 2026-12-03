@@ -2,6 +2,7 @@
 import React from 'react';
 import { Alert, Text, View } from 'react-native';
 import { Button, Card, Hint, isAdmin, Row, Segmented, Toggle, styles } from '../components/ui';
+import { ControlRequestsCard } from '../components/ControlRequests';
 import { colors } from '../theme';
 import OffTimerCard from '../components/OffTimerCard';
 
@@ -27,6 +28,7 @@ export default function ControlScreen({ device }) {
 
   return (
     <View>
+      {device.mode === 'backend' && device.api ? <ControlRequestsCard device={device} compact /> : null}
       <Card title="Chế độ quạt">
         <Segmented
           disabled={disabled}

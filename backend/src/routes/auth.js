@@ -120,7 +120,7 @@ router.post('/register/verify', async (req, res) => {
   res.status(201).json({ ok: true, message: 'Đã xác thực email. Tài khoản đang chờ quản trị viên duyệt — duyệt xong bạn đăng nhập được.' });
 });
 
-// POST /api/v1/auth/login  {"username":"admin","password":"Admin@123"}
+// POST /api/v1/auth/login  {"username":"admin","password":"..."}
 router.post('/login', async (req, res) => {
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
@@ -138,19 +138,46 @@ router.post('/login', async (req, res) => {
 // GET /api/v1/auth/me — thông tin người đang đăng nhập (+ số yêu cầu chờ duyệt nếu là admin)
 router.get('/me', requireAuth, async (req, res) => {
   const [u] = await query('SELECT username, role, full_name, email, phone, avatar FROM users WHERE id = $1', [req.user.id]);
-  let pendingCount = 0, pendingCards = 0, pendingResets = 0;
+  let pendingCount = 0, pendingCards = 0, pendingResets = 0, pendingControls = 0, pendingLate = 0, pendingRefunds = 0, pendingDeposits = 0, pendingDisputes = 0;
   if (u.role === 'admin') {
     pendingCount = (await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`))[0].n;
     pendingCards = (await query(`SELECT COUNT(*)::int AS n FROM cards WHERE status = 'pending'`))[0].n;
     pendingResets = (await query(`SELECT COUNT(*)::int AS n FROM password_resets WHERE used = false AND delivered = false AND expires_at > now()`))[0].n;
+    try {
+      pendingControls = (await query(`SELECT COUNT(*)::int AS n FROM control_requests WHERE status = 'pending' AND created_at > now() - interval '10 minutes'`))[0].n;
+    } catch { /* bảng mới chưa sẵn sàng */ }
+    const n = async (sql) => { try { return (await query(sql))[0].n; } catch { return 0; } };
+    pendingLate = await n(`SELECT COUNT(*)::int AS n FROM late_requests WHERE status = 'pending'`);
+    pendingRefunds = await n(`SELECT COUNT(*)::int AS n FROM refunds WHERE status = 'pending'`);
+    pendingDisputes = await n(`SELECT COUNT(*)::int AS n FROM refunds WHERE dispute_status = 'open'`);
+    pendingDeposits = await n(`SELECT COUNT(*)::int AS n FROM reservations WHERE status = 'pending' AND deposit_due_at > now()`);
   }
   let unreadNotifs = 0;
   try { unreadNotifs = (await buildNotifications({ id: req.user.id, role: u.role })).unread; } catch { /* bảng mới chưa sẵn sàng */ }
-  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, unreadNotifs });
+  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, pendingControls, pendingLate, pendingRefunds, pendingDeposits, pendingDisputes, unreadNotifs });
 });
 
 // PUT /api/v1/auth/me/avatar  {"image":"data:image/jpeg;base64,..."} — đổi ảnh đại diện (app đã thu nhỏ ~192px)
 // DELETE /api/v1/auth/me/avatar — xoá ảnh, dùng hình mặc định
+// POST /api/v1/auth/me/push-token {"token":"ExponentPushToken[...]","platform":"android"} — máy này nhận thông báo đẩy
+router.post('/me/push-token', requireAuth, async (req, res) => {
+  const { TOKEN_RE } = require('../push');
+  const token = String((req.body && req.body.token) || '');
+  if (!TOKEN_RE.test(token)) return res.status(400).json({ ok: false, error: 'Push token không hợp lệ' });
+  const platform = ['android', 'ios'].includes(req.body.platform) ? req.body.platform : null;
+  // 1 máy chỉ thuộc 1 tài khoản: đăng nhập tài khoản khác trên cùng máy -> chuyển token sang tài khoản mới
+  await query(
+    `INSERT INTO push_tokens (token, user_id, platform) VALUES ($1,$2,$3)
+     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, platform = EXCLUDED.platform, updated_at = now()`,
+    [token, req.user.id, platform]);
+  res.json({ ok: true });
+});
+// DELETE /api/v1/auth/me/push-token {"token"} — đăng xuất: máy này thôi nhận thông báo của tài khoản
+router.delete('/me/push-token', requireAuth, async (req, res) => {
+  await query('DELETE FROM push_tokens WHERE token = $1 AND user_id = $2', [String((req.body && req.body.token) || ''), req.user.id]);
+  res.json({ ok: true });
+});
+
 router.put('/me/avatar', requireAuth, async (req, res) => {
   const img = req.body && req.body.image;
   if (typeof img !== 'string' || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(img)) {
@@ -262,6 +289,10 @@ router.delete('/users/:username', requireAuth, requireAdmin, async (req, res) =>
   if (!target) return res.status(404).json({ ok: false, error: 'Không tìm thấy tài khoản' });
   if (target.id === req.user.id) return res.status(400).json({ ok: false, error: 'Không thể xoá tài khoản đang đăng nhập' });
   if (await wouldRemoveLastAdmin(target, { role: 'none', status: 'none' })) return res.status(400).json({ ok: false, error: 'Phải còn ít nhất 1 quản trị viên' });
+  // Tài khoản của bộ kiểm thử (tc_*): xoá luôn lượt gửi thử CHƯA có tiền, không để lại dòng "Khách" vô chủ
+  if (target.username.startsWith('tc_')) {
+    await query('DELETE FROM parking_sessions s WHERE s.user_id = $1 AND s.paid_amount = 0 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.session_id = s.id)', [target.id]);
+  }
   await query('DELETE FROM users WHERE id = $1', [target.id]); // thẻ của người này bị xoá theo (ON DELETE CASCADE)
   res.json({ ok: true, device: await syncCardsToDevice() });
 });

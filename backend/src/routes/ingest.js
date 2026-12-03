@@ -42,13 +42,15 @@ router.post('/state', async (req, res) => {
     [JSON.stringify(s)]
   );
   await query(
-    `INSERT INTO telemetry (temp, hum, fan, mode, armed, alarm, ring_on, motion, door, slot) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    `INSERT INTO telemetry (temp, hum, fan, mode, armed, alarm, ring_on, motion, door, slot, slot2, dark) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
     [num(s.temp), num(s.hum), bool(s.fan), String(s.mode), bool(s.armed), bool(s.alarm), bool(s.ringOn), bool(s.motion),
-     typeof s.door === 'string' ? s.door.slice(0, 10) : null, bool(s.slot)]
+     typeof s.door === 'string' ? s.door.slice(0, 10) : null, bool(s.slot), bool(s.slot2), bool(s.dark)]
   );
   // Chỗ đỗ đổi trạng thái -> kiểm tra xe đỗ đúng chỗ được chỉ định (lỗi ở đây không làm hỏng việc lưu trạng thái)
   try { await parking.checkSlots(old && old.state, s); } catch (e) { console.error('[PARKING] checkSlots', e); }
-  try { await parking.enforceWrongSlots(); } catch (e) { console.error('[PARKING] enforceWrongSlots', e); }
+  try { await parking.enforceWrongSlots(s); } catch (e) { console.error('[PARKING] enforceWrongSlots', e); }
+  // Huỷ lượt chờ cọc quá hạn + lượt giữ chỗ không đến (theo nhịp ESP32 gửi trạng thái ~30 giây)
+  try { await require('./reservations').expirePending(); } catch (e) { console.error('[PARKING] expirePending', e); }
   res.json({ ok: true });
 });
 
@@ -62,7 +64,10 @@ router.post('/scan', async (req, res) => {
   const r = await parking.handleScan(uid);
   // OLED không có dấu tiếng Việt -> bỏ dấu, bỏ ký tự làm hỏng JSON đơn giản của ESP32
   const plain = (v) => parking.ascii(v).replace(/["\|]/g, ' ').slice(0, 40);
-  res.json({ ok: true, act: r.act, l1: plain(r.l1), l2: plain(r.l2), slot: r.slot || null });
+  // Quẹt thẻ ra mà chưa trả -> ESP32 hiện mã VietQR (đủ số tiền + nội dung) để quét bằng app ngân hàng
+  const ps = r.act === 'deny' && r.pay ? await parking.payScreen(r.pay).catch(() => null) : null;
+  res.json({ ok: true, act: r.act, l1: plain(r.l1), l2: plain(r.l2), slot: r.slot || null,
+    ...(ps ? { qr: ps.qr, amt: ps.amt, code: ps.code } : {}) });
 });
 
 router.post('/event', async (req, res) => {

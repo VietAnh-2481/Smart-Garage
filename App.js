@@ -30,10 +30,14 @@ import ProfileScreen from './src/screens/ProfileScreen';
 import AccountScreen from './src/screens/AccountScreen';
 import ParkingScreen from './src/screens/ParkingScreen';
 import MapScreen from './src/screens/MapScreen';
+import RequestsScreen from './src/screens/RequestsScreen';
 import { tr } from './src/i18n';
 import Logo from './src/components/Logo';
 import { UserAvatar } from './src/components/Avatar';
-import { BellIcon, HomeIcon, ParkingIcon, PinIcon, UserIcon, WalletIcon } from './src/components/Icons';
+import { RequestToast } from './src/components/ControlRequests';
+import AlertCenter from './src/components/AlertCenter';
+import { onPushOpen } from './src/services/push';
+import { BellIcon, GearIcon, HomeIcon, ParkingIcon, PinIcon, ScanQrIcon, UserIcon } from './src/components/Icons';
 
 // Bản web: Alert.alert của react-native-web không hiển thị gì -> dùng hộp thoại của trình duyệt
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -61,6 +65,7 @@ const TABS = [
   { key: 'map', label: tr('Bản đồ & địa chỉ'), Screen: MapScreen },
   { key: 'profile', label: tr('Hồ sơ'), Screen: ProfileScreen },
   { key: 'account', label: tr('Tài khoản của tôi'), Screen: AccountScreen },
+  { key: 'requests', label: tr('Xử lý yêu cầu'), Screen: RequestsScreen, admin: true },
   { key: 'notifications', label: tr('Thông báo'), Screen: NotificationsScreen },
   { key: 'settings', label: tr('Cài đặt'), Screen: SettingsScreen },
   { key: 'about', label: tr('Giới thiệu & liên hệ'), Screen: AboutScreen },
@@ -104,7 +109,7 @@ const NAV_GROUPS = [
   { title: null, keys: ['overview'] },
   { title: tr('Điều khiển'), keys: ['control', 'light', 'security'] },
   { title: tr('Ra vào'), keys: ['parking', 'booking', 'cards', 'history', 'map'] },
-  { title: tr('Tài khoản'), keys: ['profile', 'notifications', 'settings', 'about'] },
+  { title: tr('Tài khoản'), keys: ['profile', 'requests', 'notifications', 'settings', 'about'] }, // requests: chỉ admin
 ];
 const WIDE = 900;         // từ 900px trở lên: thanh bên cố định bên trái
 const DRAWER_W = 290;     // độ rộng menu trượt trên điện thoại
@@ -116,6 +121,7 @@ const GATE_FROM_URL = Platform.OS === 'web' && typeof window !== 'undefined'
 function Shell({ device, onModeChange }) {
   const [tab, setTab] = useState(device.configured ? (GATE_FROM_URL ? 'parking' : 'overview') : 'settings');
   const [gateCode, setGateCode] = useState(GATE_FROM_URL);
+  const [scanTick, setScanTick] = useState(0); // bấm nút Quét QR ở thanh dưới -> mở máy quét ở trang Gửi xe & thanh toán
   const [refreshing, setRefreshing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
@@ -154,7 +160,9 @@ function Shell({ device, onModeChange }) {
     setMenuOpen(false);
     setBellOpen(false);
     if (key === tabRef.current) return;
-    setStack([...stackRef.current, tabRef.current].slice(-30));
+    // Về Tổng quan (trang chủ) = về gốc: xoá lịch sử -> mất nút ‹, không lùi tiếp được.
+    // Nút ‹ chỉ có khi đang ở trong các trang chức năng.
+    setStack(key === 'overview' ? [] : [...stackRef.current, tabRef.current].slice(-30));
     setTab(key);
     if (isWeb) window.history.pushState({ sgTab: key }, '');   // để nút Back của trình duyệt cũng quay lại được
   };
@@ -190,6 +198,11 @@ function Shell({ device, onModeChange }) {
   };
   const backRef = useRef(back);
   backRef.current = back;
+
+  // Bấm vào thông báo đẩy trên điện thoại -> mở đúng trang (vd. Gửi xe & thanh toán)
+  const goRef = useRef(go);
+  goRef.current = go;
+  useEffect(() => onPushOpen((target) => { if (TABS.some((t) => t.key === target)) goRef.current(target); }), []);
 
   useEffect(() => {
     if (!isWeb) return undefined;
@@ -253,11 +266,14 @@ function Shell({ device, onModeChange }) {
   const badgeOf = (key) => {
     if (key === 'notifications') return device.unreadNotifs || 0;
     if (device.user?.role !== 'admin') return 0;
-    if (key === 'settings') return (device.pendingCount || 0) + (device.pendingResets || 0);
-    if (key === 'cards') return device.pendingCards || 0;
+    if (key === 'requests') { // mọi yêu cầu người dùng gửi lên admin
+      const m = device.pendingMore || {};
+      return (device.pendingCount || 0) + (device.pendingResets || 0) + (device.pendingCards || 0) + (device.pendingControls || 0)
+        + (m.late || 0) + (m.refunds || 0) + (m.deposits || 0) + (m.disputes || 0);
+    }
     return 0;
   };
-  const totalBadge = badgeOf('settings') + badgeOf('cards') + badgeOf('notifications');
+  const totalBadge = badgeOf('requests') + badgeOf('notifications');
   const online = device.deviceOnline && device.brokerOnline;
 
   const menu = <NavMenu device={device} tab={tab} onSelect={go} badgeOf={badgeOf} online={online} />;
@@ -285,6 +301,7 @@ function Shell({ device, onModeChange }) {
             <Text style={s.topTitle} numberOfLines={1}>{current.label}</Text>
             <View style={[s.connDot, { backgroundColor: online ? colors.green : colors.red }]} />
             {device.mode === 'backend' ? <BellButton count={device.unreadNotifs || 0} onPress={() => setBellOpen((v) => !v)} /> : null}
+            <GearButton active={tab === 'settings'} onPress={() => go('settings')} />
           </View>
         </SafeAreaView>
       )}
@@ -318,6 +335,7 @@ function Shell({ device, onModeChange }) {
             <Text style={[s.pillText, { color: online ? colors.green : colors.red }]}>{online ? tr('Trực tuyến') : tr('Mất kết nối')}</Text>
           </View>
           {device.mode === 'backend' ? <BellButton count={device.unreadNotifs || 0} onPress={() => setBellOpen((v) => !v)} /> : null}
+            <GearButton active={tab === 'settings'} onPress={() => go('settings')} />
           {device.mode === 'backend' ? (
             <Pressable onPress={() => go('profile')} style={[s.deskAvatar, device.user?.avatar && { backgroundColor: 'transparent' }]} accessibilityLabel="Hồ sơ">
               {device.user?.avatar ? <UserAvatar user={device.user} size={36} /> : (
@@ -358,14 +376,19 @@ function Shell({ device, onModeChange }) {
         ) : null}
 
         <FadeIn key={tab}>
-          <Screen device={device} onModeChange={onModeChange} go={go} wide={wide} gateCode={gateCode} clearGate={() => setGateCode(null)} />
+          <Screen device={device} onModeChange={onModeChange} go={go} wide={wide} gateCode={gateCode} clearGate={() => setGateCode(null)} scanTick={scanTick} />
         </FadeIn>
       </ScrollView>
       </Animated.View>
       </View>
 
       {/* Điện thoại: thanh điều hướng nổi dưới đáy (5 mục chính) */}
-      {!wide && device.mode === 'backend' ? <BottomBar tab={tab} go={go} badge={badgeOf('notifications')} /> : null}
+      {!wide && device.mode === 'backend' ? <BottomBar tab={tab} go={go} badge={badgeOf('notifications')} onScan={() => { go('parking'); setScanTick((t) => t + 1); }} /> : null}
+
+      {/* Người dùng bấm điều khiển -> báo "đã gửi yêu cầu, chờ admin duyệt" */}
+      {device.mode === 'backend' ? <RequestToast device={device} /> : null}
+      {/* Cửa sổ cảnh báo đỏ: cảnh báo trộm (xe chưa trả tiền rời bãi), báo động an ninh */}
+      {device.mode === 'backend' && device.user ? <AlertCenter device={device} go={go} /> : null}
 
       {/* Bảng thông báo xem nhanh (mở từ chuông) */}
       {bellOpen ? <BellPanel device={device} go={go} onClose={() => setBellOpen(false)} top={wide ? 62 : 64} /> : null}
@@ -420,6 +443,23 @@ function MenuButton({ onPress, badge }) {
 }
 
 // Nút chuông thông báo ở góc: số chưa đọc + chuông rung khi có thông báo mới
+// Nút bánh răng cạnh chuông -> trang Cài đặt (rê chuột / bấm: bánh răng xoay nhẹ)
+function GearButton({ onPress, active }) {
+  const spin = useRef(new Animated.Value(0)).current;
+  const turn = () => {
+    spin.setValue(0);
+    Animated.timing(spin, { toValue: 1, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }).start();
+  };
+  return (
+    <Pressable onPress={() => { turn(); onPress(); }} onHoverIn={turn} hitSlop={8} accessibilityLabel="Cài đặt"
+      style={({ hovered }) => [s.bell, active && { backgroundColor: colors.accent, borderColor: colors.accent }, hovered && { opacity: 0.85 }]}>
+      <Animated.View style={{ transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '90deg'] }) }] }}>
+        <GearIcon size={20} color={active ? '#FFFFFF' : colors.text} />
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 function BellButton({ count, onPress, dark }) {
   const rot = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -495,11 +535,11 @@ function BellPanel({ device, onClose, go, top }) {
 const BOTTOM = [
   { key: 'overview', Icon: HomeIcon, label: tr('Tổng quan') },
   { key: 'booking', Icon: ParkingIcon, label: tr('Bãi đỗ') },
-  { key: 'parking', Icon: WalletIcon, label: tr('Thanh toán') },
+  { key: 'parking', Icon: ScanQrIcon, label: tr('Quét QR'), scan: true }, // ra/vào cổng bằng QR + thanh toán
   { key: 'map', Icon: PinIcon, label: tr('Bản đồ') },
   { key: 'profile', Icon: UserIcon, label: tr('Hồ sơ') },
 ];
-function BottomBar({ tab, go, badge }) {
+function BottomBar({ tab, go, badge, onScan }) {
   const { width } = useWindowDimensions();
   const showLabel = width >= 380; // màn hình rất hẹp thì mục đang chọn chỉ hiện biểu tượng
   return (
@@ -508,8 +548,9 @@ function BottomBar({ tab, go, badge }) {
         {BOTTOM.map((b) => {
           const on = tab === b.key;
           return (
-            <Pressable key={b.key} onPress={() => go(b.key)} style={[s.bottomItem, on && s.bottomItemOn]} accessibilityLabel={b.label}>
-              <b.Icon size={21} color={on ? colors.dark : colors.onDarkMuted} />
+            <Pressable key={b.key} onPress={() => (b.scan && onScan ? onScan() : go(b.key))} style={[s.bottomItem, on && s.bottomItemOn]} accessibilityLabel={b.label}>
+              {/* hole: chấm giữa ghim bản đồ — đang chọn: trắng; chưa chọn: cùng màu nền thanh */}
+              <b.Icon size={21} color={on ? colors.dark : colors.onDarkMuted} hole={on ? '#FFFFFF' : colors.dark} />
               {on && showLabel ? <Text style={s.bottomLabel} numberOfLines={1}>{b.label}</Text> : null}
               {b.key === 'notifications' && badge > 0 ? <View style={[s.badge, { top: 2, right: on ? 6 : 4 }]}><Text style={s.badgeText}>{badge > 9 ? '9+' : badge}</Text></View> : null}
             </Pressable>
@@ -542,7 +583,7 @@ function NavMenu({ device, tab, onSelect, badgeOf, online }) {
                 <Text style={s.groupTitle}>{g.title}</Text>
               </View>
             ) : null}
-            {g.keys.map((key) => {
+            {g.keys.filter((key) => !TABS.find((x) => x.key === key)?.admin || device.user?.role === 'admin').map((key) => {
               const t = TABS.find((x) => x.key === key);
               const active = key === tab;
               const badge = badgeOf(key);

@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { Button, Card, Hint, isAdmin, Row, Segmented, Tag, styles } from '../components/ui';
+import { ControlRequestsCard } from '../components/ControlRequests';
 import { colors } from '../theme';
 import { validateSchedule } from '../services/validators';
 import OffTimerCard from '../components/OffTimerCard';
@@ -47,6 +48,7 @@ export default function LightScreen({ device }) {
 
   return (
     <View>
+      {device.mode === 'backend' && device.api ? <ControlRequestsCard device={device} compact /> : null}
       <Card title="Vòng LED" right={<Tag text={s.ringOn ? 'ĐANG SÁNG' : 'TẮT'} on={s.ringOn} />}>
         <Segmented
           disabled={disabled}

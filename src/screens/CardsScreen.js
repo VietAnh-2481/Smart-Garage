@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { Button, Card, DayGroups, Hint, Row, Tag, styles } from '../components/ui';
 import { colors } from '../theme';
+import { RefreshButton } from '../components/Icons';
 
 const STATUS_TEXT = { pending: 'CHỜ DUYỆT', active: 'HỢP LỆ', disabled: 'ĐÃ KHOÁ' };
 const RESULT = {
@@ -50,12 +51,12 @@ function CardsCloud({ device }) {
   const [users, setUsers] = useState([]);
   const [msg, setMsg] = useState(null);
 
-  const load = useCallback(() => {
-    api('/cards').then((r) => setCards(r.data)).catch((e) => setMsg({ err: true, text: e.message }));
-    api('/cards/unknown').then((r) => setUnknown(r.data)).catch(() => {});
-    api('/cards/access?limit=30').then((r) => setAccess(r.data)).catch(() => {});
-    if (admin) api('/auth/users').then((r) => setUsers(r.data.filter((u) => u.status === 'active'))).catch(() => {});
-  }, [api, admin]);
+  const load = useCallback(() => Promise.all([ // trả Promise -> nút làm mới quay tới khi tải xong
+    api('/cards').then((r) => setCards(r.data)).catch((e) => setMsg({ err: true, text: e.message })),
+    api('/cards/unknown').then((r) => setUnknown(r.data)).catch(() => {}),
+    api('/cards/access?limit=30').then((r) => setAccess(r.data)).catch(() => {}),
+    admin ? api('/auth/users').then((r) => setUsers(r.data.filter((u) => u.status === 'active'))).catch(() => {}) : null,
+  ]), [api, admin]);
   useEffect(() => { load(); }, [load]);
 
   // Có người quẹt thẻ (bản tin trạng thái đổi cardMessage) -> tải lại lịch sử ra vào
@@ -91,11 +92,17 @@ function CardsCloud({ device }) {
       <AccessLog access={access} admin={admin} onRefresh={load} />
 
       {admin && pending.length ? (
-        <Card title="Thẻ chờ duyệt" right={<Tag text={`${pending.length} thẻ`} danger />}>
+        <Card title="Thẻ chờ duyệt" collapsible right={<Tag text={`${pending.length} thẻ`} danger />}>
           {pending.map((c) => (
             <View key={c.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}>
+              {/* Ai xin duyệt + bằng chứng thẻ lạ đã quẹt ở cổng */}
+              <Text style={styles.sub}>Người xin duyệt</Text>
               <Text style={styles.rowLabel}>{c.ownerName || c.ownerUsername} <Text style={styles.sub}>@{c.ownerUsername}</Text></Text>
-              <Text style={styles.sub}>Thẻ {c.uid}{c.label ? ' · ' + c.label : ''} · gửi {c.createdAt}</Text>
+              {c.ownerEmail || c.ownerPhone ? <Text style={styles.sub}>{[c.ownerEmail, c.ownerPhone].filter(Boolean).join(' · ')}</Text> : null}
+              <Text style={[styles.sub, { marginTop: 4, color: colors.text }]}>Thẻ <Text style={{ fontWeight: '800' }}>{c.uid}</Text>{c.label ? ' · ' + c.label : ''} · gửi lúc {c.createdAt}</Text>
+              <Text style={[styles.sub, { color: c.gateScans ? colors.green : colors.red }]}>
+                {c.gateScans ? `Thẻ lạ đã quẹt ở cổng ${c.gateScans} lần · gần nhất ${c.lastSeen}` : 'Chưa thấy thẻ này quẹt ở cổng — cân nhắc trước khi duyệt'}
+              </Text>
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                 <View style={{ flex: 1 }}>
                   <Button title="Duyệt" variant="primary" onPress={() => act(() => api('/cards/' + c.id, { method: 'PATCH', body: { status: 'active' } }), 'Đã duyệt thẻ ' + c.uid)} />
@@ -109,7 +116,7 @@ function CardsCloud({ device }) {
         </Card>
       ) : null}
 
-      <Card square title={admin ? 'Tất cả thẻ' : 'Thẻ của tôi'} right={<Text style={styles.sub}>{(admin ? others : cards).length} thẻ</Text>}>
+      <Card square collapsible title={admin ? 'Tất cả thẻ' : 'Thẻ của tôi'} right={<Text style={styles.sub}>{(admin ? others : cards).length} thẻ</Text>}>
         {(admin ? others : cards).length === 0 ? (
           <Hint>{admin ? 'Chưa có thẻ nào.' : 'Bạn chưa có thẻ.'}</Hint>
         ) : (
@@ -170,7 +177,7 @@ function CardsCloud({ device }) {
 
 function AccessLog({ access, admin, onRefresh }) {
   return (
-    <Card square title="Lịch sử ra vào" right={<Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>}>
+    <Card square collapsible title="Lịch sử ra vào" right={<RefreshButton onPress={onRefresh} color={colors.cyan} label="Tải lại" />}>
       {access.length === 0 ? (
         <Hint>Chưa có lượt ra vào.</Hint>
       ) : (
@@ -211,7 +218,7 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
       admin ? 'Đã thêm thẻ' : 'Đã gửi yêu cầu, chờ quản trị viên duyệt').then((ok) => { if (ok) { setUid(''); setLabel(''); } });
 
   return (
-    <Card title={admin ? 'Thêm thẻ' : 'Đăng ký thẻ của tôi'}>
+    <Card title={admin ? 'Thêm thẻ' : 'Đăng ký thẻ của tôi'} collapsible defaultOpen={false}>
       <Hint style={{ marginBottom: 10 }}>Quẹt thẻ mới 1 lần, rồi chọn thẻ ở danh sách bên dưới.</Hint>
 
       <Field label="Tên gợi nhớ cho thẻ (không bắt buộc)" value={label} onChangeText={setLabel} placeholder="VD: Thẻ xe máy, Móc khoá xanh" />
@@ -233,10 +240,10 @@ function RegisterCard({ admin, unknown, users, me, act, api, onRefresh }) {
 
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
         <Text style={styles.rowLabel}>Thẻ lạ vừa quét (24 giờ)</Text>
-        <Pressable onPress={onRefresh}><Text style={{ color: colors.cyan, fontWeight: '700' }}>Tải lại</Text></Pressable>
+        <RefreshButton onPress={onRefresh} color={colors.cyan} label="Tải lại" />
       </View>
       {unknown.length === 0 ? (
-        <Hint style={{ marginVertical: 8 }}>Chưa có thẻ nào. Quẹt thẻ rồi bấm "Tải lại".</Hint>
+        <Hint style={{ marginVertical: 8 }}>Chưa có thẻ nào. Quẹt thẻ rồi bấm nút làm mới.</Hint>
       ) : (
         unknown.map((u) => (
           <Row key={u.uid} label={u.uid} sub={`Quét ${u.scans} lần · gần nhất ${u.lastSeen}`}

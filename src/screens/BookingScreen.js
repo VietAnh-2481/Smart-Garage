@@ -14,6 +14,10 @@ import QRCode from 'react-native-qrcode-svg';
 import { Button, Card, Hint, Tag } from '../components/ui';
 import { describeAt, describeLeft } from '../components/WheelPicker';
 import SlotTimePicker from '../components/SlotTimePicker';
+import { pickPhoto } from '../components/Avatar';
+import { AdminDisputes, AdminRefunds, MyRefunds } from '../components/Refunds';
+import TransferBox from '../components/TransferBox';
+import { Image } from 'react-native';
 import { colors } from '../theme';
 
 const NATIVE = Platform.OS !== 'web';
@@ -94,7 +98,7 @@ export default function BookingScreen({ device }) {
   const freeNow = slots.filter((sl) => sensor[sl] === false).length;
   const freeInWindow = slots.filter((sl) => cells[sl].key === 'free').length;
   const selOk = sel && cells[sel]?.key === 'free';
-  const needDeposit = !!rules?.depositOn && !admin && dur > (rules?.depositOverHours || 24) * 60;
+  const needDeposit = !!rules?.depositOn && dur > (rules?.depositOverHours || 5) * 60;
 
   const book = async () => {
     setMsg(null);
@@ -105,7 +109,7 @@ export default function BookingScreen({ device }) {
     try {
       const r = await device.api('/reservations', { method: 'POST', body: { slot: sel, startAt: start.toISOString(), endAt: end.toISOString(), plate: plate.trim() } });
       setMsg(r.status === 'pending'
-        ? { ok: true, text: `Đã giữ tạm chỗ ${sel}. Đặt cọc ${vnd(r.deposit.amount)} trong ${rules?.depositMinutes || 30} phút (mã QR ở danh sách bên dưới), quá hạn lượt đặt tự huỷ.` }
+        ? { ok: true, text: `Chưa nhận chỗ: quét QR đặt cọc ${vnd(r.deposit.amount)} trong ${rules?.depositMinutes || 30} phút (ở danh sách bên dưới). Trả cọc xong mới nhận chỗ ${sel}; quá hạn lượt đặt tự huỷ.` }
         : { ok: true, text: `Đã giữ chỗ ${sel} · ${describeAt(start)} → ${endText(start, end)}` });
       setSel(null);
       load();
@@ -140,10 +144,16 @@ export default function BookingScreen({ device }) {
   const timePanel = (
     <Card title="1 · Chọn khung giờ">
       <SlotTimePicker start={start} onStart={(d) => { setStart(d); setSel(null); }} dur={dur} onDur={(v) => { setDur(v); setSel(null); }}
-        durations={DURATIONS} depositOverMin={(rules?.depositOverHours || 24) * 60} pricing={pricing} />
+        durations={DURATIONS} depositOverMin={(rules?.depositOverHours || 5) * 60} depositOn={!!rules?.depositOn}
+        depositPercent={rules?.depositPercent || 30} pricing={pricing} />
+      {!needDeposit && admin && rules && !rules.depositOn && dur > (rules.depositOverHours || 5) * 60 ? (
+        <View style={st.depNote}>
+          <Text style={st.depNoteText}>Tài khoản quản trị được miễn cọc. Người dùng thường giữ chỗ trên {rules.depositOverHours || 5} giờ phải cọc {rules.depositPercent || 30}% mới nhận chỗ (tắt "Thẻ quản trị viên không tính phí" trong Bảng giá để thử luồng cọc bằng tài khoản này).</Text>
+        </View>
+      ) : null}
       {needDeposit ? (
         <View style={st.depNote}>
-          <Text style={st.depNoteText}>Giữ chỗ trên {rules.depositOverHours} giờ cần đặt cọc {rules.depositPercent}% phí ước tính, chuyển trong {rules.depositMinutes} phút. Tiền cọc được trừ vào phí khi xe tới; huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.</Text>
+          <Text style={st.depNoteText}>Đặt cọc {rules.depositPercent}% trong {rules.depositMinutes} phút mới nhận chỗ. Quá {rules.noShowMinutes || 60} phút sau giờ bắt đầu chưa tới thì mất chỗ và mất cọc (có thể "Báo bận" để xin gia hạn). Huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.</Text>
         </View>
       ) : null}
       <View style={[st.window, { marginTop: 10 }]}>
@@ -225,7 +235,7 @@ export default function BookingScreen({ device }) {
         </View>
       </View>
       {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginBottom: 10 }}>{msg.text}</Text> : null}
-      <Button title={sel ? (needDeposit ? `Giữ chỗ ${sel} & đặt cọc` : `Giữ chỗ ${sel}`) : 'Chọn một ô trên sơ đồ'} variant="primary" onPress={book} loading={busy} disabled={!selOk} />
+      <Button title={sel ? (needDeposit ? `Đặt cọc để giữ chỗ ${sel}` : `Giữ chỗ ${sel}`) : 'Chọn một ô trên sơ đồ'} variant="primary" onPress={book} loading={busy} disabled={!selOk} />
     </Card>
   );
 
@@ -244,23 +254,130 @@ export default function BookingScreen({ device }) {
         {!loaded ? <Hint>Đang tải...</Hint> : list.length === 0 ? <Hint>Chưa có lượt giữ chỗ nào.</Hint> : null}
         {list.map((r) => (
           <View key={r.id} style={[st.item, r.mine && { borderColor: colors.accent, backgroundColor: colors.accentSoft }]}>
+           <View style={st.itemTop}>
             <View style={st.slotBadge}><Text style={st.slotBadgeText}>{r.slot || 'P1'}</Text></View>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                 <Text style={st.itemTime}>{describeAt(r.startAt)} → {endText(r.startAt, r.endAt)}</Text>
                 {r.status === 'pending' ? <Tag text="CHỜ CỌC" danger /> : r.ongoing ? <Tag text="ĐANG GIỮ" /> : null}
                 {r.status === 'active' && r.deposit ? <Tag text={'ĐÃ CỌC ' + vnd(r.deposit.paid)} /> : null}
               </View>
-              <Text style={st.itemWho}>{r.mine ? 'Bạn' : r.who}{r.plate ? ' · ' + r.plate : ''}{!r.ongoing ? ' · ' + describeLeft(r.startAt) : ''}</Text>
-              {r.status === 'pending' && r.deposit && (r.mine || admin) ? <DepositBox r={r} pay={pay} admin={admin} onConfirm={() => confirmDeposit(r)} /> : null}
+              <Text style={st.itemWho}>{r.mine ? 'Bạn' : r.who}{r.plate ? ' · biển ' + r.plate : ''}{!r.ongoing ? ' · ' + describeLeft(r.startAt) : ''}</Text>
             </View>
             {r.mine || device.user?.role === 'admin' ? (
               <Pressable onPress={() => cancel(r)} style={st.cancel}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Huỷ</Text></Pressable>
             ) : null}
+           </View>
+            {r.status === 'pending' && r.deposit && (r.mine || admin) ? <DepositBox r={r} pay={pay} admin={admin} onConfirm={() => confirmDeposit(r)} /> : null}
+            {r.status === 'active' && (r.mine || admin) ? <Text style={st.holdText}>Giữ chỗ tới {describeAt(r.holdUntil)} — quá giờ chưa tới sẽ mất chỗ{r.deposit ? ' và mất cọc' : ''}</Text> : null}
+            {r.mine && r.status === 'active' && !r.deposit && admin && rules && !rules.depositOn
+              && (new Date(r.endAt) - new Date(r.startAt)) / 3600000 > (rules.depositOverHours || 5)
+              ? <Text style={st.freeNote}>Tài khoản quản trị được miễn cọc (đang bật "Thẻ quản trị viên không tính phí" trong Bảng giá). Người dùng thường đặt trên {rules.depositOverHours || 5} giờ phải cọc {rules.depositPercent || 30}%.</Text> : null}
+            {r.mine && r.status === 'active' ? <LateBox r={r} device={device} onDone={load} /> : null}
           </View>
         ))}
       </Card>
+      {admin ? <LateRequests device={device} onChange={load} /> : null}
+      {/* Hoàn tiền cọc: người dùng nhập tài khoản nhận, admin quét QR chuyển trả */}
+      {admin ? <><AdminDisputes device={device} /><AdminRefunds device={device} /></> : <MyRefunds device={device} />}
     </View>
+  );
+}
+
+// Người đặt: báo bận / đến trễ (lý do + ảnh minh chứng) -> email + thông báo cho admin
+const LATE_STATUS = { pending: ['CHỜ DUYỆT', colors.orange], approved: ['ĐÃ GIA HẠN', colors.green], rejected: ['KHÔNG DUYỆT', colors.red] };
+function LateBox({ r, device, onDone }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [img, setImg] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const late = r.late;
+  if (late && late.status === 'pending') {
+    return <Text style={[st.lateTag, { color: colors.orange }]}>Đã báo bận — chờ quản trị viên duyệt gia hạn</Text>;
+  }
+  const send = async () => {
+    setMsg(null);
+    if (reason.trim().length < 10) return setMsg({ ok: false, text: 'Ghi rõ lý do (ít nhất 10 ký tự)' });
+    setBusy(true);
+    try {
+      await device.api(`/reservations/${r.id}/late`, { method: 'POST', body: { reason: reason.trim(), image: img || undefined } });
+      setOpen(false); setReason(''); setImg(null); onDone?.();
+    } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
+  };
+  const attach = async () => { try { const d = await pickPhoto(1000); if (d) setImg(d); } catch (e) { setMsg({ ok: false, text: e.message }); } };
+  return (
+    <View style={{ marginTop: 6 }}>
+      {late ? <Text style={[st.lateTag, { color: LATE_STATUS[late.status]?.[1] }]}>
+        Báo bận lần trước: {LATE_STATUS[late.status]?.[0]}{late.minutes ? ` +${late.minutes} phút` : ''}{late.note ? ' · ' + late.note : ''}</Text> : null}
+      {!open ? (
+        <Pressable onPress={() => setOpen(true)} style={st.lateBtn}><Text style={st.lateBtnText}>Báo bận / đến trễ</Text></Pressable>
+      ) : (
+        <View style={st.lateForm}>
+          <Text style={st.lateTitle}>Báo bận — xin gia hạn giữ chỗ</Text>
+          <TextInput value={reason} onChangeText={setReason} multiline placeholder="Lý do chính đáng (kẹt xe, việc gấp, xe hỏng...)"
+            placeholderTextColor={colors.faint} style={st.lateInput} maxLength={500} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <Pressable onPress={attach} style={st.lateAttach}><Text style={st.lateAttachText}>{img ? 'Đổi ảnh' : 'Đính kèm ảnh minh chứng'}</Text></Pressable>
+            {img ? <Image source={{ uri: img }} style={{ width: 54, height: 54, borderRadius: 8 }} /> : null}
+            {img ? <Pressable onPress={() => setImg(null)}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Bỏ ảnh</Text></Pressable> : null}
+          </View>
+          {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginTop: 6 }}>{msg.text}</Text> : null}
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <Pressable onPress={send} disabled={busy} style={[st.lateSend, busy && { opacity: 0.6 }]}><Text style={{ color: '#fff', fontWeight: '800' }}>{busy ? 'Đang gửi…' : 'Gửi cho quản trị viên'}</Text></Pressable>
+            <Pressable onPress={() => setOpen(false)} style={st.lateCancel}><Text style={{ color: colors.muted, fontWeight: '700' }}>Huỷ</Text></Pressable>
+          </View>
+          <Text style={st.lateHint}>Quản trị viên nhận email kèm ảnh và quyết định gia hạn bao lâu.</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+// Admin: duyệt báo bận -> gia hạn giữ chỗ
+export function LateRequests({ device, onChange }) {
+  const [list, setList] = useState([]);
+  const [msg, setMsg] = useState(null);
+  const [zoom, setZoom] = useState(null);
+  const load = useCallback(() => { device.api('/reservations/late-requests').then((r) => setList(r.data || [])).catch(() => {}); }, [device.api]);
+  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  const decide = async (l, approve, minutes) => {
+    setMsg(null);
+    try {
+      await device.api(`/reservations/late-requests/${l.id}/decide`, { method: 'POST', body: { approve, minutes } });
+      setMsg({ ok: true, text: approve ? `Đã gia hạn ${minutes} phút cho ${l.fullName || l.username}` : 'Đã từ chối' });
+      load(); onChange?.();
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+  };
+  const pending = list.filter((l) => l.status === 'pending');
+  return (
+    <Card title="Yêu cầu báo bận (quản trị)" right={<Tag text={pending.length + ' CHỜ DUYỆT'} on={!pending.length} danger={pending.length > 0} />}>
+      {msg ? <Text style={{ color: msg.ok ? colors.green : colors.red, marginBottom: 8 }}>{msg.text}</Text> : null}
+      {!list.length ? <Hint>Chưa có yêu cầu nào.</Hint> : list.map((l) => (
+        <View key={l.id} style={st.reqRow}>
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            {l.image ? (
+              <Pressable onPress={() => setZoom(zoom === l.id ? null : l.id)}>
+                <Image source={{ uri: l.image }} style={{ width: zoom === l.id ? 220 : 64, height: zoom === l.id ? 220 : 64, borderRadius: 10 }} resizeMode="cover" />
+              </Pressable>
+            ) : <View style={st.noImg}><Text style={{ color: colors.faint, fontSize: 11 }}>Không ảnh</Text></View>}
+            <View style={{ flex: 1 }}>
+              <Text style={st.reqWho}>{l.fullName || l.username} · chỗ {l.slot} · {describeAt(l.startAt)}</Text>
+              <Text style={st.reqReason}>{l.reason}</Text>
+              <Text style={[st.lateTag, { color: LATE_STATUS[l.status]?.[1] }]}>{LATE_STATUS[l.status]?.[0]}{l.minutes ? ` +${l.minutes} phút` : ''}</Text>
+            </View>
+          </View>
+          {l.status === 'pending' ? (
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+              {[30, 60, 120].map((m) => (
+                <Pressable key={m} onPress={() => decide(l, true, m)} style={st.approve}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>Duyệt +{m} phút</Text></Pressable>
+              ))}
+              <Pressable onPress={() => decide(l, false)} style={st.reject}><Text style={{ color: colors.red, fontWeight: '800', fontSize: 13 }}>Từ chối</Text></Pressable>
+            </View>
+          ) : null}
+        </View>
+      ))}
+    </Card>
   );
 }
 
@@ -271,22 +388,36 @@ function DepositBox({ r, pay, admin, onConfirm }) {
   const left = Math.max(0, new Date(r.deposit.dueAt).getTime() - now);
   const mm = Math.floor(left / 60000), ss = Math.floor((left % 60000) / 1000);
   const remain = r.deposit.amount - r.deposit.paid;
+  const content = r.deposit.content || r.deposit.code;
+  if (admin && !r.mine) {
+    return (
+      <View style={st.depMini}>
+        <View style={{ flex: 1 }}>
+          <Text style={st.depMiniTitle}>Chờ {r.who} chuyển cọc {vnd(remain)}</Text>
+          <Text style={st.depMiniSub}>Nội dung {content} · {left > 0 ? `còn ${mm}:${String(ss).padStart(2, '0')}` : 'đã quá hạn'}{pay?.autoConfirm ? ' · ngân hàng báo có sẽ tự xác nhận' : ''}</Text>
+        </View>
+        <Pressable onPress={onConfirm} style={st.depBtn}><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12.5 }}>Đã nhận cọc</Text></Pressable>
+      </View>
+    );
+  }
   return (
-    <View style={st.depBox}>
-      {r.deposit.qr ? <View style={st.depQr}><QRCode value={r.deposit.qr} size={150} quietZone={8} color="#0E1A2E" backgroundColor="#FFFFFF" /></View> : null}
-      <View style={{ flex: 1, minWidth: 180, gap: 4 }}>
-        <Text style={st.depAmount}>Cọc {vnd(remain)}</Text>
-        <Text style={st.depLine}>Nội dung CK: <Text style={{ fontWeight: '900', color: colors.accent }}>{r.deposit.content || r.deposit.code}</Text></Text>
-        {pay ? <Text style={st.depLine}>{pay.bankLabel} · {pay.accountName} · {pay.accountNo}</Text> : null}
+    <TransferBox qr={r.deposit.qr} amount={remain} kicker="CẦN ĐẶT CỌC"
+      bank={pay?.bankLabel} accountNo={pay?.accountNo} accountName={pay?.accountName} content={content}
+      extra={(
         <Text style={[st.depLine, { color: left < 5 * 60000 ? colors.red : colors.orange, fontWeight: '800' }]}>
           {left > 0 ? `Còn ${mm}:${String(ss).padStart(2, '0')} để đặt cọc` : 'Đã quá hạn — lượt đặt sẽ bị huỷ'}
         </Text>
-        <Text style={[st.depLine, { color: colors.faint }]}>{pay?.autoConfirm ? 'Chuyển xong hệ thống tự xác nhận.' : 'Chuyển xong quản trị viên xác nhận.'}</Text>
-        {admin ? (
-          <Pressable onPress={onConfirm} style={st.depBtn}><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Xác nhận đã nhận cọc</Text></Pressable>
-        ) : null}
-      </View>
-    </View>
+      )}
+      steps={[
+        'Mở app ngân hàng hoặc MoMo → chọn Quét QR. Đang dùng chính điện thoại này: chụp màn hình rồi chọn ảnh QR trong app ngân hàng.',
+        `Kiểm tra đúng người thụ hưởng ${pay?.accountName || ''}, số tiền ${vnd(remain)}; giữ nguyên nội dung ${content}.`,
+        pay?.autoConfirm ? 'Chuyển xong, ngân hàng báo về là hệ thống tự xác nhận — lượt chuyển sang "ĐANG GIỮ", chỗ được giữ cho bạn.' : 'Chuyển xong, quản trị viên xác nhận là chỗ được giữ cho bạn.',
+        'Tiền cọc được trừ vào phí gửi xe khi xe tới. Huỷ trước giờ bắt đầu từ 2 giờ được hoàn cọc.',
+      ]}>
+      {admin ? (
+        <Pressable onPress={onConfirm} style={st.depBtn}><Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 13 }}>Xác nhận đã nhận cọc</Text></Pressable>
+      ) : null}
+    </TransferBox>
   );
 }
 
@@ -401,16 +532,40 @@ const st = {
   plate: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.sunken, color: colors.text, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 16, fontWeight: '800', letterSpacing: 1.5, marginTop: 4 },
 
   // Danh sách
-  item: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, marginBottom: 8 },
+  item: { borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, marginBottom: 8 },
+  itemTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  freeNote: { color: colors.muted, fontSize: 12, marginTop: 8, lineHeight: 17 },
   slotBadge: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.dark, alignItems: 'center', justifyContent: 'center' },
   slotBadgeText: { color: colors.goldLight, fontWeight: '900', fontSize: 13 },
   itemTime: { color: colors.text, fontSize: 14.5, fontWeight: '700' },
   itemWho: { color: colors.muted, fontSize: 12.5, marginTop: 3 },
+  holdText: { color: colors.muted, fontSize: 12, marginTop: 8 },
+  lateTag: { fontSize: 12, fontWeight: '800', marginTop: 4 },
+  lateBtn: { alignSelf: 'flex-start', marginTop: 6, borderWidth: 1, borderColor: colors.accentLine, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.surface },
+  lateBtnText: { color: colors.accent, fontWeight: '800', fontSize: 12.5 },
+  lateForm: { marginTop: 8, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  lateTitle: { color: colors.text, fontWeight: '900', fontSize: 14, marginBottom: 8 },
+  lateInput: { minHeight: 70, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.sunken, borderRadius: 10, padding: 10, color: colors.text, fontSize: 14, textAlignVertical: 'top', marginBottom: 8 },
+  lateAttach: { borderWidth: 1, borderColor: colors.line, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  lateAttachText: { color: colors.accent, fontWeight: '700', fontSize: 12.5 },
+  lateSend: { backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
+  lateCancel: { borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
+  lateHint: { color: colors.faint, fontSize: 11.5, marginTop: 8 },
+  reqRow: { borderWidth: 1, borderColor: colors.line, borderRadius: 14, padding: 12, marginBottom: 10, backgroundColor: colors.sunken },
+  reqWho: { color: colors.text, fontWeight: '800', fontSize: 13.5 },
+  reqReason: { color: colors.text, fontSize: 13, marginTop: 4, lineHeight: 18 },
+  noImg: { width: 64, height: 64, borderRadius: 10, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  approve: { backgroundColor: colors.green, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  reject: { backgroundColor: colors.redSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
   depNote: { backgroundColor: colors.orangeSoft, borderRadius: 12, padding: 12, marginTop: 10 },
   depNoteText: { color: colors.orange, fontWeight: '700', fontSize: 12.5, lineHeight: 18 },
   depBox: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
   depQr: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 4, alignSelf: 'flex-start' },
-  depAmount: { color: colors.text, fontWeight: '900', fontSize: 18 },
+  depMini: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8, padding: 10, borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  depMiniTitle: { color: colors.text, fontWeight: '800', fontSize: 13.5 },
+  depMiniSub: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  depKicker: { color: colors.red, fontSize: 11.5, fontWeight: '900', letterSpacing: 2 },
+  depAmount: { color: colors.text, fontWeight: '900', fontSize: 28 },
   depLine: { color: colors.muted, fontSize: 12.5 },
   depBtn: { alignSelf: 'flex-start', backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, marginTop: 4 },
   cancel: { backgroundColor: colors.redSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },

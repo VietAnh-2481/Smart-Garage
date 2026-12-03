@@ -18,7 +18,8 @@ module.exports = {
   mailFrom: process.env.MAIL_FROM || 'SmartGarage <onboarding@resend.dev>',
 
   port: Number(process.env.PORT || 3000),
-  jwtSecret: process.env.JWT_SECRET || 'doi-chuoi-bi-mat-nay-truoc-khi-nop',
+  // Không để khoá mặc định trong mã nguồn: thiếu JWT_SECRET (chạy thử trên máy) thì sinh khoá ngẫu nhiên mỗi lần chạy
+  jwtSecret: process.env.JWT_SECRET || require('crypto').randomBytes(32).toString('hex'),
   jwtExpires: process.env.JWT_EXPIRES || '7d',
 
   // Postgres (Neon). Vercel tự thêm DATABASE_URL khi gắn database Neon vào project.
@@ -26,7 +27,7 @@ module.exports = {
 
   // Tài khoản quản trị, tạo tự động lần đầu khi database trống
   adminUser: process.env.ADMIN_USER || 'admin',
-  adminPass: process.env.ADMIN_PASS || 'Admin@123',
+  adminPass: process.env.ADMIN_PASS || '', // bắt buộc đặt qua biến môi trường (không ghi mật khẩu trong mã nguồn)
 
   // Thẻ RFID có sẵn từ firmware cũ, tự gán cho admin khi bảng thẻ còn trống
   seedCardUid: process.env.SEED_CARD_UID || '1D 34 E9 00',
@@ -41,7 +42,7 @@ module.exports = {
   mqtt: {
     url: process.env.MQTT_URL || 'mqtt://localhost:1883',   // EMQX: mqtts://<address>:8883
     username: process.env.MQTT_USER || 'backend',
-    password: process.env.MQTT_PASS || 'backend123',
+    password: process.env.MQTT_PASS || '',
   },
 
   // Broker cho app/website nhận realtime (WebSocket). Tài khoản CHỈ ĐỌC,
@@ -49,7 +50,7 @@ module.exports = {
   mqttWeb: {
     url: process.env.MQTT_WS_URL || 'ws://localhost:9001/mqtt', // EMQX: wss://<address>:8084/mqtt
     username: process.env.MQTT_WEB_USER || 'app',
-    password: process.env.MQTT_WEB_PASS || 'app123',
+    password: process.env.MQTT_WEB_PASS || '',
   },
 
   topics: {

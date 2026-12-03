@@ -59,6 +59,32 @@ function mailHtml(code, name, purpose = 'reset') {
     <p>Mã có hiệu lực trong ${t.ttl} phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p></div>`;
 }
 
+// Gửi email bất kỳ (tiêu đề, nội dung HTML, ảnh đính kèm). Ưu tiên Gmail, sau đó Resend.
+//   attachments: [{ filename, content: Buffer, contentType, cid? }]
+async function sendMail({ to, subject, html, attachments = [] }) {
+  if (!to) return false;
+  if (config.smtpUser && config.smtpPass) {
+    try {
+      const nodemailer = require('nodemailer');
+      const tr = nodemailer.createTransport({ host: config.smtpHost, port: 465, secure: true, auth: { user: config.smtpUser, pass: config.smtpPass } });
+      await tr.sendMail({ from: `"SmartGarage" <${config.smtpUser}>`, replyTo: config.mailReplyTo, to, subject, html, attachments });
+      return true;
+    } catch (e) { console.error('[MAIL] Gmail lỗi:', e.message); }
+  }
+  if (config.resendKey) {
+    try {
+      const r = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + config.resendKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: config.mailFrom, to: [to], subject, html,
+          attachments: attachments.map((a) => ({ filename: a.filename, content: a.content.toString('base64') })) }),
+      });
+      return r.ok;
+    } catch { return false; }
+  }
+  return false;
+}
+
 // Gửi mã qua email. Ưu tiên Gmail (SMTP_USER + SMTP_PASS = mật khẩu ứng dụng), sau đó Resend.
 async function sendEmail(to, code, name, purpose = 'reset') {
   if (!to) return false;
@@ -195,4 +221,5 @@ router.delete('/resets/:id', requireAuth, requireAdmin, async (req, res) => {
 module.exports = router;
 module.exports.parseContact = parseContact;
 module.exports.sendEmail = sendEmail;
+module.exports.sendMail = sendMail;
 module.exports.mask = mask;

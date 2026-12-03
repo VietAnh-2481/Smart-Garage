@@ -7,6 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, Switch, Text, View } from 'react-native';
 import { BellIcon, PinIcon } from './Icons';
+import { APP_VERSION } from './UpdateCard';
 import { colors } from '../theme';
 import { loadPrefs, restartApp, savePrefs } from '../services/prefs';
 
@@ -33,7 +34,7 @@ export default function AppOptionsCard({ go }) {
       <View style={st.group}>
         <Item icon={<PinIcon size={18} color={colors.text} hole={colors.surfaceAlt} />} label="Bản đồ & địa chỉ" sub="Vị trí nhà xe, chỉ đường" onPress={() => go?.('map')} />
         <Item icon="?" label="Trợ giúp & giới thiệu" sub="Hướng dẫn, câu hỏi thường gặp, liên hệ" onPress={() => go?.('about')} />
-        <Item icon="i" label="Phiên bản" value="SmartGarage 1.0" last />
+        <Item icon="i" label="Phiên bản" value={`SmartGarage ${APP_VERSION}`} last />
       </View>
     </View>
   );

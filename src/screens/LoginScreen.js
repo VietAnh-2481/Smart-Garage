@@ -17,6 +17,7 @@ import AdminContact, { ADMIN } from '../components/AdminContact';
 import Logo from '../components/Logo';
 import { getLang, tr } from '../i18n';
 import { restartApp, savePrefs } from '../services/prefs';
+import { APP_VERSION } from '../components/UpdateCard';
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,30}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -229,7 +230,7 @@ export default function LoginScreen({ device, onModeChange }) {
           </View>
 
           <View style={s.footer}>
-            <Text style={s.footText}>© 2026 SmartGarage N7-ST23A · Đồ án Lập trình di động 2</Text>
+            <Text style={s.footText}>© 2026 SmartGarage · Version {APP_VERSION}</Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

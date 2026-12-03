@@ -37,7 +37,7 @@ export function estimateFee(minutes, p) {
 export const durLabel = (m) => (m >= 1440 && m % 1440 === 0 ? `${m / 1440} ngày` : m >= 1440 ? `${Math.floor(m / 1440)} ngày ${Math.round((m % 1440) / 60)} giờ`
   : m >= 60 ? `${Math.floor(m / 60)} giờ${m % 60 ? ' ' + (m % 60) + ' phút' : ''}` : `${m} phút`);
 
-export default function SlotTimePicker({ start, onStart, dur, onDur, durations, depositOverMin = 1440, pricing, days = 14 }) {
+export default function SlotTimePicker({ start, onStart, dur, onDur, durations, depositOverMin = 1440, depositOn = true, depositPercent = 30, pricing, days = 14 }) {
   const [period, setPeriod] = useState(periodOf(start.getHours()));
   const now = Date.now();
   const today = dayStart(new Date());
@@ -58,6 +58,8 @@ export default function SlotTimePicker({ start, onStart, dur, onDur, durations, 
   for (let h = P.from; h < P.to; h++) for (const m of [0, 30]) times.push([h, m]);
   const nowPeriod = periodOf(new Date().getHours());
   const fee = estimateFee(dur, pricing);
+  const needDep = depositOn && pricing?.enabled && dur > depositOverMin;
+  const deposit = needDep ? Math.max(10000, Math.round((fee * depositPercent) / 100 / 1000) * 1000) : 0;
 
   return (
     <View>
@@ -131,9 +133,11 @@ export default function SlotTimePicker({ start, onStart, dur, onDur, durations, 
           <View style={st.feeBox}>
             <Text style={st.feeLabel}>Phí ước tính</Text>
             <Text style={st.feeValue}>{fee ? vnd(fee) : 'Miễn phí'}</Text>
+            {needDep ? <Text style={st.depValue}>Cọc {depositPercent}%: {vnd(deposit)}</Text> : null}
           </View>
         ) : null}
       </View>
+      {needDep ? <Text style={st.depHint}>Giữ chỗ trên {Math.round(depositOverMin / 60)} giờ: trả cọc {vnd(deposit)} xong mới nhận chỗ. Tiền cọc trừ vào phí khi xe tới.</Text> : null}
     </View>
   );
 }
@@ -169,4 +173,6 @@ const st = {
   feeBox: { alignItems: 'flex-end', paddingLeft: 12, borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.12)' },
   feeLabel: { color: colors.onDarkMuted, fontSize: 11, fontWeight: '700' },
   feeValue: { color: '#FFFFFF', fontSize: 17, fontWeight: '900', marginTop: 2 },
+  depValue: { color: colors.goldLight, fontSize: 12, fontWeight: '800', marginTop: 3 },
+  depHint: { color: colors.orange, fontSize: 12.5, fontWeight: '700', marginTop: 8, lineHeight: 18 },
 };

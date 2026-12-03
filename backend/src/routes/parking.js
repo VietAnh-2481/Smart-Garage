@@ -19,7 +19,7 @@ const router = express.Router();
 router.use(requireAuth);
 
 const SESSION_COLS = `s.id, s.code, s.card_uid, s.user_id, s.slot, s.slot_status, s.parked_slot, s.entered_at, s.exit_requested_at,
-  s.exited_at, s.fee, s.paid_amount, s.paid_at, s.claimed_at, s.vacated_at, s.status, s.wrong_since, s.penalty`;
+  s.exited_at, s.fee, s.paid_amount, s.paid_at, s.claimed_at, s.vacated_at, s.status, s.wrong_since, s.penalty, s.guest, s.note`;
 
 // Lượt gửi xe -> dữ liệu gửi cho app (kèm phí tính tới hiện tại và mã QR)
 function view(s, pricing, pay, role) {
@@ -30,6 +30,7 @@ function view(s, pricing, pay, role) {
     id: s.id, code: s.code, cardUid: s.card_uid, slot: s.slot, slotStatus: s.slot_status, parkedSlot: s.parked_slot,
     enteredAt: s.entered_at, exitRequestedAt: s.exit_requested_at, exitedAt: s.exited_at, vacatedAt: s.vacated_at,
     paidAt: s.paid_at, claimedAt: s.claimed_at, status: s.status, wrongSince: s.wrong_since, penalty: s.penalty || 0,
+    guest: !!s.guest, note: s.note || null,
     minutes: b.minutes, fee: live ? b.fee : s.fee, paid: s.paid_amount, due, free: b.free,
     content: P.payContent(pay, s.code),
     qr: due > 0 ? P.vietQr(pay, due, P.payContent(pay, s.code)) : null,
@@ -87,7 +88,9 @@ router.post('/gate', async (req, res) => {
   const u = req.user;
   const [me] = await query('SELECT full_name FROM users WHERE id = $1', [u.id]);
   const r = await P.handleAccess({ userId: u.id, role: u.role, name: (me && me.full_name) || u.username, via: 'qr' });
-  const sent = await P.oled(r.l1, r.l2, { open: r.act === 'open', alert: r.act === 'deny' });
+  const sent = r.act === 'deny' && r.pay
+    ? await P.oledPay(r.pay)                                   // còn phí -> cổng hiện mã QR thanh toán
+    : await P.oled(r.l1, r.l2, { open: r.act === 'open', alert: r.act === 'deny' });
   if (r.act === 'open' && !sent) {
     // Không gửi được lệnh mở cổng -> hoàn tác để lần quét sau xét lại đúng (vào vẫn là vào, ra vẫn là ra)
     if (r.kind === 'in' && r.sessionId) await query('DELETE FROM parking_sessions WHERE id = $1', [r.sessionId]);
@@ -100,7 +103,7 @@ router.post('/gate', async (req, res) => {
     const [s] = await query(`SELECT ${SESSION_COLS} FROM parking_sessions s WHERE s.id = $1`, [r.sessionId]);
     if (s) session = view(s, pricing, pay, u.role);
   }
-  res.json({ ok: true, act: r.act, kind: r.kind, slot: r.slot || null, l1: r.l1, l2: r.l2, session });
+  res.json({ ok: true, act: r.act, kind: r.kind, slot: r.slot || null, minutes: r.minutes || null, l1: r.l1, l2: r.l2, session });
 });
 
 // GET /payments/me — lịch sử thanh toán của tôi (phí gửi xe + tiền cọc giữ chỗ)
@@ -230,7 +233,7 @@ router.put('/pricing', requireAdmin, async (req, res) => {
   const cur = await P.getPricing();
   const intKeys = { freeMinutes: [0, 240], firstPrice: [0, 1000000], nextPrice: [0, 1000000], dailyCap: [0, 5000000], graceMinutes: [5, 120], holdMinutes: [0, 240],
     depositOverHours: [1, 168], depositPercent: [0, 100], depositMinutes: [5, 240], maxDays: [1, 14],
-    wrongGraceMinutes: [1, 60], wrongPenalty: [0, 1000000] };
+    wrongGraceMinutes: [1, 60], wrongPenalty: [0, 1000000], exitCheckMinutes: [1, 15], noShowMinutes: [15, 240], entryMinutes: [1, 10] };
   const next = { ...cur };
   for (const [k, [lo, hi]] of Object.entries(intKeys)) {
     if (b[k] === undefined) continue;
