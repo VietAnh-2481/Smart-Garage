@@ -137,7 +137,8 @@ router.post('/login', async (req, res) => {
 
 // GET /api/v1/auth/me — thông tin người đang đăng nhập (+ số yêu cầu chờ duyệt nếu là admin)
 router.get('/me', requireAuth, async (req, res) => {
-  const [u] = await query('SELECT username, role, full_name, email, phone, avatar FROM users WHERE id = $1', [req.user.id]);
+  const lite = req.query.lite === '1'; // app kiểm tra 30 giây/lần -> không cần gửi lại ảnh đại diện
+  const [u] = await query(`SELECT username, role, full_name, email, phone${lite ? '' : ', avatar'} FROM users WHERE id = $1`, [req.user.id]);
   let pendingCount = 0, pendingCards = 0, pendingResets = 0, pendingControls = 0, pendingLate = 0, pendingRefunds = 0, pendingDeposits = 0, pendingDisputes = 0;
   if (u.role === 'admin') {
     pendingCount = (await query(`SELECT COUNT(*)::int AS n FROM users WHERE status = 'pending'`))[0].n;
@@ -154,7 +155,15 @@ router.get('/me', requireAuth, async (req, res) => {
   }
   let unreadNotifs = 0;
   try { unreadNotifs = (await buildNotifications({ id: req.user.id, role: u.role })).unread; } catch { /* bảng mới chưa sẵn sàng */ }
-  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, avatar: u.avatar || null }, pendingCount, pendingCards, pendingResets, pendingControls, pendingLate, pendingRefunds, pendingDeposits, pendingDisputes, unreadNotifs });
+  res.json({ ok: true, user: { username: u.username, role: u.role, fullName: u.full_name, email: u.email, phone: u.phone, ...(lite ? {} : { avatar: u.avatar || null }) }, pendingCount, pendingCards, pendingResets, pendingControls, pendingLate, pendingRefunds, pendingDeposits, pendingDisputes, unreadNotifs });
+});
+
+// GET /api/v1/auth/avatar/:username — ảnh đại diện của 1 người (chính mình hoặc admin xem)
+router.get('/avatar/:username', requireAuth, async (req, res) => {
+  if (req.user.role !== 'admin' && req.user.username !== req.params.username) return res.status(403).json({ ok: false, error: 'Không có quyền' });
+  const [u] = await query('SELECT avatar FROM users WHERE username = $1', [req.params.username]);
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.json({ ok: true, image: (u && u.avatar) || null });
 });
 
 // PUT /api/v1/auth/me/avatar  {"image":"data:image/jpeg;base64,..."} — đổi ảnh đại diện (app đã thu nhỏ ~192px)

@@ -226,14 +226,16 @@ router.get('/esp32/requests', async (req, res) => {
   const cols = `r.id, r.kind, r.payload, r.label, r.status, r.error, r.decided_by AS "decidedBy",
     to_char(r.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "createdAt",
     to_char(r.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "decidedAt",
-    u.username, u.full_name AS "fullName", u.avatar`;
+    u.username, u.full_name AS "fullName", left(md5(u.avatar), 10) AS "avatarV"`;
   const rows = admin
     ? await query(`(SELECT ${cols} FROM control_requests r JOIN users u ON u.id = r.user_id WHERE r.status = 'pending' ORDER BY r.id)
                    UNION ALL
                    (SELECT ${cols} FROM control_requests r JOIN users u ON u.id = r.user_id WHERE r.status <> 'pending' ORDER BY r.id DESC LIMIT 15)`)
     : await query(`SELECT ${cols} FROM control_requests r JOIN users u ON u.id = r.user_id
                    WHERE r.user_id = $1 AND r.created_at > now() - interval '1 day' ORDER BY r.id DESC LIMIT 10`, [req.user.id]);
-  res.json({ ok: true, ttlMinutes: REQUEST_TTL_MIN, data: rows, pending: rows.filter((r) => r.status === 'pending').length });
+  // Ảnh đại diện: chỉ gửi đường dẫn (kèm mã phiên bản) — app tải 1 lần qua GET /auth/avatar/:username
+  const data = rows.map(({ avatarV, ...r }) => ({ ...r, avatar: avatarV ? `/auth/avatar/${encodeURIComponent(r.username)}?v=${avatarV}` : null }));
+  res.json({ ok: true, ttlMinutes: REQUEST_TTL_MIN, data, pending: data.filter((r) => r.status === 'pending').length });
 });
 
 // POST /api/v1/devices/esp32/requests/:id/decide {approve} — admin duyệt: gửi lệnh thay người dùng

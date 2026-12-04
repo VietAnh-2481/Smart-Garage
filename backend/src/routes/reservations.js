@@ -222,21 +222,37 @@ router.get('/refunds', async (req, res) => {
   const cols = `f.id, f.amount, f.reason, f.code, f.status, f.admin_note AS "note", f.done_by AS "doneBy",
     f.created_at AS "createdAt", f.done_at AS "doneAt", u.username, u.full_name AS "fullName",
     u.refund_bin AS bin, u.refund_bank AS bank, u.refund_account AS account, u.refund_name AS "accountName",
-    f.proof_image AS "proofImage", f.dispute_status AS "disputeStatus", f.dispute_reason AS "disputeReason", f.dispute_image AS "disputeImage",
-    f.dispute_at AS "disputeAt", f.dispute_count AS "disputeCount", f.reply_note AS "replyNote", f.reply_image AS "replyImage",
-    f.reply_at AS "replyAt", f.reply_by AS "replyBy"`;
+    (f.proof_image IS NOT NULL) AS "hasProof", f.dispute_status AS "disputeStatus", f.dispute_reason AS "disputeReason", (f.dispute_image IS NOT NULL) AS "hasDispute",
+    f.dispute_at AS "disputeAt", f.dispute_count AS "disputeCount", f.reply_note AS "replyNote", (f.reply_image IS NOT NULL) AS "hasReply",
+    f.reply_at AS "replyAt", f.reply_by AS "replyBy", f.received_at AS "receivedAt"`;
   const rows = admin
     ? await query(`(SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status = 'pending' OR f.dispute_status = 'open' ORDER BY f.id)
                    UNION ALL
                    (SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.status <> 'pending' AND f.dispute_status IS DISTINCT FROM 'open' ORDER BY f.id DESC LIMIT 20)`)
     : await query(`SELECT ${cols} FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.user_id = $1 ORDER BY f.id DESC LIMIT 20`, [req.user.id]);
-  const data = rows.map((x) => ({
+  // Ảnh KHÔNG gửi kèm danh sách (mỗi ảnh tới vài trăm KB, danh sách tải lại 20 giây/lần -> cạn hạn mức truyền dữ liệu Neon).
+  // Chỉ gửi đường dẫn có số phiên bản; app tải ảnh 1 lần qua GET /refunds/:id/image/:kind rồi giữ trong bộ nhớ.
+  const imgPath = (id, kind, at) => `/reservations/refunds/${id}/image/${kind}?v=${at ? new Date(at).getTime() : 0}`;
+  const data = rows.map(({ hasProof, hasDispute, hasReply, ...x }) => ({
     ...x,
+    proofImage: hasProof ? imgPath(x.id, 'proof', x.doneAt) : null,
+    disputeImage: hasDispute ? imgPath(x.id, 'dispute', x.disputeAt) : null,
+    replyImage: hasReply ? imgPath(x.id, 'reply', x.replyAt) : null,
     // Admin quét mã này bằng app ngân hàng -> chuyển đúng số tiền vào tài khoản người dùng
     qr: admin && x.status === 'pending' && x.account ? P.vietQr({ bin: x.bin, accountNo: x.account }, x.amount, `HOAN COC ${x.code}`) : null,
     content: `HOAN COC ${x.code}`,
   }));
   res.json({ ok: true, data });
+});
+// GET /reservations/refunds/:id/image/:kind (proof | dispute | reply) — 1 ảnh, chủ khoản hoàn hoặc admin
+const REFUND_IMG = { proof: 'proof_image', dispute: 'dispute_image', reply: 'reply_image' };
+router.get('/refunds/:id/image/:kind', async (req, res) => {
+  const col = REFUND_IMG[req.params.kind];
+  if (!col) return res.status(404).json({ ok: false, error: 'Không có ảnh' });
+  const [f] = await query(`SELECT user_id, ${col} AS image FROM refunds WHERE id = $1`, [Number(req.params.id) || 0]);
+  if (!f || (req.user.role !== 'admin' && f.user_id !== req.user.id)) return res.status(404).json({ ok: false, error: 'Không có ảnh' });
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.json({ ok: true, image: f.image || null });
 });
 const IMG_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const imgOk = (v) => typeof v === 'string' && IMG_RE.test(v) && v.length <= 800000;
@@ -244,11 +260,11 @@ async function decideRefund(req, res, status) {
   if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên xử lý hoàn cọc' });
   const note = clean(req.body && req.body.note, 200) || null;
   const proof = req.body && req.body.image;
-  // Chống gian lận: bấm "đã chuyển hoàn" phải kèm ảnh biên lai chuyển khoản (người dùng xem được)
-  if (status === 'done' && !imgOk(proof)) return res.status(400).json({ ok: false, error: 'Đính kèm ảnh biên lai chuyển khoản trước khi xác nhận đã hoàn' });
+  // Ảnh biên lai không bắt buộc (người dùng tự xác nhận "đã nhận tiền" hoặc khiếu nại); có gửi thì phải là ảnh hợp lệ
+  if (status === 'done' && proof && !imgOk(proof)) return res.status(400).json({ ok: false, error: 'Ảnh biên lai không hợp lệ hoặc quá lớn' });
   const [f] = await query(
     `UPDATE refunds SET status = $2, admin_note = $3, done_by = $4, done_at = now(), proof_image = $5 WHERE id = $1 AND status = 'pending' RETURNING *`,
-    [Number(req.params.id), status, note, req.user.username, status === 'done' ? proof : null]);
+    [Number(req.params.id), status, note, req.user.username, status === 'done' && proof ? proof : null]);
   if (!f) return res.status(409).json({ ok: false, error: 'Khoản hoàn này đã được xử lý' });
   if (status === 'done') {
     const [u] = await query('SELECT refund_bank, refund_account FROM users WHERE id = $1', [f.user_id]);
@@ -273,7 +289,7 @@ router.post('/refunds/:id/dispute', async (req, res) => {
   if (image && !imgOk(image)) return res.status(400).json({ ok: false, error: 'Ảnh không hợp lệ hoặc quá lớn' });
   const [f] = await query(
     `UPDATE refunds SET dispute_status = 'open', dispute_reason = $3, dispute_image = $4, dispute_at = now(), dispute_count = dispute_count + 1
-     WHERE id = $1 AND user_id = $2 AND status = 'done' AND dispute_status IS DISTINCT FROM 'open' AND dispute_count < 3 RETURNING *`,
+     WHERE id = $1 AND user_id = $2 AND status = 'done' AND received_at IS NULL AND dispute_status IS DISTINCT FROM 'open' AND dispute_count < 3 RETURNING *`,
     [Number(req.params.id), req.user.id, reason, image || null]);
   if (!f) return res.status(409).json({ ok: false, error: 'Không khiếu nại được khoản này (chưa được báo đã chuyển, đang chờ admin trả lời, hoặc đã khiếu nại quá 3 lần — liên hệ trực tiếp quản trị viên)' });
   const [u] = await query('SELECT full_name, username FROM users WHERE id = $1', [req.user.id]);
@@ -295,6 +311,17 @@ router.post('/refunds/:id/reply', async (req, res) => {
     `"${note.slice(0, 160)}" — kèm ảnh bằng chứng. Xem ở mục Hoàn tiền cọc; vẫn chưa nhận được thì khiếu nại tiếp.`, 'booking');
   res.json({ ok: true });
 });
+// POST /refunds/:id/received — người dùng xác nhận ĐÃ NHẬN được tiền hoàn (chốt xong, đóng khiếu nại nếu có)
+router.post('/refunds/:id/received', async (req, res) => {
+  const [f] = await query(
+    `UPDATE refunds SET received_at = now(), dispute_status = CASE WHEN dispute_status = 'open' THEN 'answered' ELSE dispute_status END
+     WHERE id = $1 AND user_id = $2 AND status = 'done' AND received_at IS NULL RETURNING *`, [Number(req.params.id), req.user.id]);
+  if (!f) return res.status(409).json({ ok: false, error: 'Khoản này chưa được báo đã chuyển hoặc bạn đã xác nhận rồi' });
+  const [u] = await query('SELECT full_name, username FROM users WHERE id = $1', [req.user.id]);
+  await P.notice(null, 'ok', `Người dùng đã nhận tiền hoàn ${P.fmtVnd(f.amount)}`, `${(u && (u.full_name || u.username)) || 'Người dùng'} xác nhận đã nhận tiền hoàn cọc (${f.code}).`, 'requests');
+  res.json({ ok: true });
+});
+
 router.post('/refunds/:id/redo', async (req, res) => {
   if (req.user.role !== 'admin') return res.status(403).json({ ok: false, error: 'Chỉ quản trị viên' });
   const note = clean(req.body && req.body.note, 300) || 'Quản trị viên kiểm tra lại và sẽ chuyển hoàn lại cho bạn.';
@@ -350,13 +377,19 @@ router.post('/:id/late', async (req, res) => {
 
 router.get('/late-requests', requireAdmin, async (req, res) => {
   const rows = await query(
-    `SELECT l.id, l.reason, l.image, l.status, l.extend_minutes AS minutes, l.admin_note AS note, l.created_at AS "createdAt",
+    `SELECT l.id, l.reason, (l.image IS NOT NULL) AS "hasImage", l.status, l.extend_minutes AS minutes, l.admin_note AS note, l.created_at AS "createdAt",
             r.id AS "reservationId", r.slot, r.start_at AS "startAt", r.plate, r.grace_until AS "graceUntil", r.status AS "resStatus",
             u.full_name AS "fullName", u.username
      FROM late_requests l JOIN reservations r ON r.id = l.reservation_id JOIN users u ON u.id = l.user_id
      WHERE l.status = 'pending' OR l.created_at > now() - interval '7 days'
      ORDER BY (l.status = 'pending') DESC, l.id DESC LIMIT 30`);
-  res.json({ ok: true, data: rows });
+  res.json({ ok: true, data: rows.map(({ hasImage, ...l }) => ({ ...l, image: hasImage ? `/reservations/late-requests/${l.id}/image` : null })) });
+});
+router.get('/late-requests/:lid/image', requireAdmin, async (req, res) => {
+  const [l] = await query(`SELECT image FROM late_requests WHERE id = $1`, [Number(req.params.lid) || 0]);
+  if (!l || !l.image) return res.status(404).json({ ok: false, error: 'Không có ảnh' });
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.json({ ok: true, image: l.image });
 });
 
 router.post('/late-requests/:lid/decide', requireAdmin, async (req, res) => {

@@ -12,6 +12,7 @@ import { Card, Hint, Tag } from './ui';
 import { colors } from '../theme';
 import TransferBox from './TransferBox';
 import { pickPhoto } from './Avatar';
+import { useRemoteImage } from './RemoteImage';
 
 const vnd = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
 const when = (t) => (t ? new Date(t).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '');
@@ -26,13 +27,16 @@ export const BANKS = [
 ];
 
 // Trạng thái hiển thị (gộp cả khiếu nại)
-const statusOf = (f) => (f.disputeStatus === 'open' ? ['ĐANG KHIẾU NẠI', 'danger']
+const statusOf = (f) => (f.receivedAt ? ['ĐÃ NHẬN TIỀN', 'ok'] : f.disputeStatus === 'open' ? ['ĐANG KHIẾU NẠI', 'danger']
   : f.status === 'pending' ? ['CHỜ HOÀN', 'warn'] : f.status === 'done' ? ['ĐÃ HOÀN', 'ok'] : ['TỪ CHỐI', 'danger']);
 
 // Ảnh nhỏ bấm để phóng to
-function Thumb({ uri, label }) {
+// uri có thể là đường dẫn API (danh sách chỉ gửi đường dẫn) -> tải 1 lần qua api
+function Thumb({ uri: src, label, api }) {
   const [big, setBig] = useState(false);
-  if (!uri) return null;
+  const uri = useRemoteImage(api, src);
+  if (!src) return null;
+  if (!uri) return <View style={st.thumbWrap}><View style={[st.thumb, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator color={colors.faint} /></View><Text style={st.thumbLabel}>{label}</Text></View>;
   return (
     <>
       <Pressable onPress={() => setBig(true)} style={st.thumbWrap} accessibilityLabel={'Xem ' + label}>
@@ -52,16 +56,40 @@ function Thumb({ uri, label }) {
 }
 
 // Ô chọn ảnh (biên lai / sao kê / bằng chứng)
-function PhotoPick({ value, onChange, label }) {
+function PhotoPick({ value, onChange, label, compact }) {
   const [err, setErr] = useState('');
-  const pick = async () => {
+  const pick = async (source) => {
     setErr('');
-    try { const img = await pickPhoto(1200); if (img) onChange(img); } catch (e) { setErr(e.message); }
+    try { const img = await pickPhoto(1200, source); if (img) onChange(img); } catch (e) { setErr(e.message); }
   };
+  if (compact) {
+    // Gọn cho admin: 1 hàng "Biên lai: [Chụp] [Chọn]" hoặc ảnh nhỏ có nút ×
+    return (
+      <View style={{ gap: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <Text style={st.miniLabel}>{label}</Text>
+          {value ? (
+            <View>
+              <Image source={{ uri: value }} style={{ width: 44, height: 44, borderRadius: 8 }} resizeMode="cover" />
+              <Pressable onPress={() => onChange(null)} hitSlop={8} style={st.miniX} accessibilityLabel="Bỏ ảnh"><Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>×</Text></Pressable>
+            </View>
+          ) : (
+            <>
+              <Pressable onPress={() => pick('camera')} style={st.miniChip}><Text style={st.miniChipText}>Chụp</Text></Pressable>
+              <Pressable onPress={() => pick('library')} style={st.miniChip}><Text style={st.miniChipText}>Chọn ảnh</Text></Pressable>
+            </>
+          )}
+        </View>
+        {err ? <Text style={{ color: colors.red, fontSize: 12 }}>{err}</Text> : null}
+      </View>
+    );
+  }
   return (
     <View style={{ gap: 6 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Pressable onPress={pick} style={st.attach}><Text style={st.attachText}>{value ? 'Đổi ảnh' : label}</Text></Pressable>
+      {!value ? <Text style={{ color: colors.muted, fontSize: 12.5, fontWeight: '700' }}>{label}</Text> : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <Pressable onPress={() => pick('camera')} style={st.attach}><Text style={st.attachText}>{value ? 'Chụp lại' : 'Chụp ảnh'}</Text></Pressable>
+        <Pressable onPress={() => pick('library')} style={st.attach}><Text style={st.attachText}>{value ? 'Chọn ảnh khác' : 'Chọn từ thư viện'}</Text></Pressable>
         {value ? <Pressable onPress={() => onChange(null)}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Bỏ ảnh</Text></Pressable> : null}
       </View>
       {value ? <Image source={{ uri: value }} style={{ width: 120, height: 120, borderRadius: 10 }} resizeMode="cover" /> : null}
@@ -89,7 +117,7 @@ export function MyRefunds({ device }) {
     <Card title="Hoàn tiền cọc" collapsible defaultOpen={!!pending.length || list.some((x) => x.status === 'done' && x.disputeStatus !== 'open' && !x.disputeCount)}
       right={pending.length ? <Tag text={`${pending.length} chờ hoàn`} danger /> : null}>
       <Hint style={{ marginBottom: 10 }}>
-        Được hoàn cọc khi huỷ trước giờ bắt đầu từ 2 giờ, khi quản trị viên huỷ lượt, hoặc khi cọc tới sau lúc lượt đã hết hạn. Quản trị viên chuyển xong sẽ gửi kèm ảnh biên lai; chưa nhận được tiền thì bấm khiếu nại.
+        Được hoàn cọc khi huỷ trước giờ bắt đầu từ 2 giờ, khi quản trị viên huỷ lượt, hoặc khi cọc tới sau lúc lượt đã hết hạn. Quản trị viên chuyển xong, bạn kiểm tra tài khoản rồi bấm "Đã nhận được tiền" hoặc "Chưa nhận được tiền".
       </Hint>
 
       {acc && !edit ? (
@@ -119,6 +147,11 @@ function MyRefundItem({ f, acc, device, onChange }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [t, tone] = statusOf(f);
+  const confirmReceived = async () => {
+    setBusy(true); setMsg(null);
+    try { await device.api(`/reservations/refunds/${f.id}/received`, { method: 'POST', body: {} }); onChange?.(); }
+    catch (e) { setMsg(e.message); } finally { setBusy(false); }
+  };
   const send = async () => {
     setBusy(true); setMsg(null);
     try {
@@ -143,7 +176,8 @@ function MyRefundItem({ f, acc, device, onChange }) {
       {f.status === 'done' ? (
         <View style={st.doneBox}>
           <Text style={[st.sub, { color: colors.green, fontWeight: '700' }]}>Quản trị viên báo đã chuyển lúc {when(f.doneAt)}{f.note ? ' · ' + f.note : ''}</Text>
-          <Thumb uri={f.proofImage} label="Ảnh biên lai chuyển khoản" />
+          <Thumb api={device.api} uri={f.proofImage} label="Ảnh biên lai chuyển khoản" />
+          {f.receivedAt ? <Text style={[st.sub, { color: colors.green, fontWeight: '800' }]}>Bạn đã xác nhận nhận tiền lúc {when(f.receivedAt)}</Text> : null}
         </View>
       ) : null}
 
@@ -152,19 +186,33 @@ function MyRefundItem({ f, acc, device, onChange }) {
         <View style={st.disputeBox}>
           <Text style={st.disputeTitle}>Khiếu nại của bạn · {when(f.disputeAt)}</Text>
           <Text style={st.sub}>"{f.disputeReason}"</Text>
-          <Thumb uri={f.disputeImage} label="Ảnh bạn gửi" />
+          <Thumb api={device.api} uri={f.disputeImage} label="Ảnh bạn gửi" />
           {f.disputeStatus === 'open' ? <Text style={[st.sub, { color: colors.orange, fontWeight: '700' }]}>Đang chờ quản trị viên trả lời…</Text> : null}
           {f.replyAt ? (
             <View style={st.replyBox}>
               <Text style={st.replyTitle}>Quản trị viên trả lời · {when(f.replyAt)}</Text>
               <Text style={st.sub}>{f.replyNote}</Text>
-              <Thumb uri={f.replyImage} label="Ảnh bằng chứng" />
+              <Thumb api={device.api} uri={f.replyImage} label="Ảnh bằng chứng" />
             </View>
           ) : null}
         </View>
       ) : null}
 
-      {f.status === 'done' && f.disputeStatus !== 'open' && (f.disputeCount || 0) < 3 ? (
+      {f.status === 'done' && !f.receivedAt && !open ? (
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+          <Pressable onPress={confirmReceived} disabled={busy} style={[st.btnOk, busy && { opacity: 0.6 }]}>
+            {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={st.btnText}>Đã nhận được tiền</Text>}
+          </Pressable>
+          {f.disputeStatus !== 'open' && (f.disputeCount || 0) < 3 ? (
+            <Pressable onPress={() => setOpen(true)} style={st.complainBtnInline}>
+              <Text style={st.complainText}>{f.disputeCount ? 'Vẫn chưa nhận — khiếu nại tiếp' : 'Chưa nhận được tiền'}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {msg && !open ? <Text style={{ color: colors.red, fontSize: 13, marginTop: 4 }}>{msg}</Text> : null}
+
+      {f.status === 'done' && !f.receivedAt && f.disputeStatus !== 'open' && (f.disputeCount || 0) < 3 ? (
         open ? (
           <View style={st.form}>
             <Text style={st.formTitle}>Báo chưa nhận được tiền</Text>
@@ -179,11 +227,7 @@ function MyRefundItem({ f, acc, device, onChange }) {
               <Pressable onPress={() => setOpen(false)}><Text style={st.link}>Huỷ</Text></Pressable>
             </View>
           </View>
-        ) : (
-          <Pressable onPress={() => setOpen(true)} style={st.complainBtn}>
-            <Text style={st.complainText}>{f.disputeCount ? 'Vẫn chưa nhận được — khiếu nại tiếp' : 'Tôi chưa nhận được tiền'}</Text>
-          </Pressable>
-        )
+        ) : null
       ) : null}
     </View>
   );
@@ -269,7 +313,7 @@ export function AdminRefunds({ device, onChange }) {
                   </View>
                   <Tag text={t} on={tone === 'ok'} danger={tone === 'danger'} />
                 </View>
-                <Thumb uri={f.proofImage} label="Biên lai đã gửi" />
+                <Thumb api={device.api} uri={f.proofImage} label="Biên lai đã gửi" />
               </View>
             );
           }) : null}
@@ -296,18 +340,17 @@ function RefundTransfer({ f, device, onDone }) {
       <TransferBox qr={f.qr} amount={f.amount} kicker="CẦN HOÀN TRẢ" kickerColor={colors.green}
         bank={f.bank} accountNo={f.account} accountName={f.accountName} content={f.content}
         empty={f.account ? null : 'Người dùng chưa nhập tài khoản nhận hoàn — chờ họ nhập'}
-        steps={f.account ? ['Quét mã bằng app ngân hàng của bãi xe, kiểm tra đúng người thụ hưởng rồi chuyển. Chuyển xong chụp biên lai và đính kèm bên dưới.'] : []}>
+        steps={[]}>
         {f.account ? (
           <View style={{ gap: 8 }}>
-            <PhotoPick value={proof} onChange={setProof} label="Đính kèm ảnh biên lai (bắt buộc)" />
+            <PhotoPick compact value={proof} onChange={setProof} label="Biên lai:" />
             {msg ? <Text style={{ color: colors.red, fontSize: 13 }}>{msg}</Text> : null}
             {busy ? <ActivityIndicator color={colors.accent} style={{ alignSelf: 'flex-start' }} /> : (
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable onPress={() => act('done')} disabled={!proof} style={[st.btn, !proof && { opacity: 0.45 }]}><Text style={st.btnText}>Đã chuyển hoàn</Text></Pressable>
+                <Pressable onPress={() => act('done')} style={st.btn}><Text style={st.btnText}>Đã chuyển hoàn</Text></Pressable>
                 <Pressable onPress={() => act('reject')} style={st.btnNo}><Text style={{ color: colors.red, fontWeight: '800' }}>Từ chối</Text></Pressable>
               </View>
             )}
-            <Text style={[st.sub, { fontSize: 11.5 }]}>Người dùng xem được ảnh biên lai và có thể khiếu nại nếu chưa nhận được tiền.</Text>
           </View>
         ) : null}
       </TransferBox>
@@ -356,15 +399,15 @@ function DisputeItem({ f, device, onDone }) {
         <Text style={st.disputeTitle}>Người dùng khiếu nại lúc {when(f.disputeAt)}</Text>
         <Text style={st.sub}>"{f.disputeReason}"</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-          <Thumb uri={f.disputeImage} label="Ảnh người dùng gửi" />
-          <Thumb uri={f.proofImage} label="Biên lai đã gửi trước đó" />
+          <Thumb api={device.api} uri={f.disputeImage} label="Ảnh người dùng gửi" />
+          <Thumb api={device.api} uri={f.proofImage} label="Biên lai đã gửi trước đó" />
         </View>
       </View>
       <View style={st.form}>
         <Text style={st.formTitle}>Trả lời kèm bằng chứng</Text>
         <TextInput value={note} onChangeText={setNote} multiline placeholder="Ví dụ: đã chuyển lúc 10:25 ngày 03/12 từ VietinBank, mã giao dịch FT…"
           placeholderTextColor={colors.faint} style={[st.input, { minHeight: 60, textAlignVertical: 'top' }]} />
-        <PhotoPick value={image} onChange={setImage} label="Đính kèm ảnh bằng chứng (bắt buộc)" />
+        <PhotoPick compact value={image} onChange={setImage} label="Ảnh bằng chứng (bắt buộc):" />
         {msg ? <Text style={{ color: colors.red, fontSize: 13 }}>{msg}</Text> : null}
         {busy ? <ActivityIndicator color={colors.accent} style={{ alignSelf: 'flex-start' }} /> : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -380,6 +423,12 @@ function DisputeItem({ f, device, onDone }) {
 }
 
 const st = {
+  miniLabel: { color: colors.muted, fontSize: 12.5, fontWeight: '700' },
+  miniChip: { borderWidth: 1, borderColor: colors.accentLine, backgroundColor: colors.surface, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  miniChipText: { color: colors.accent, fontWeight: '800', fontSize: 12 },
+  miniX: { position: 'absolute', top: -6, right: -6, width: 18, height: 18, borderRadius: 9, backgroundColor: colors.red, alignItems: 'center', justifyContent: 'center' },
+  btnOk: { backgroundColor: colors.green, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9, alignItems: 'center', justifyContent: 'center' },
+  complainBtnInline: { borderWidth: 1, borderColor: colors.redLine, backgroundColor: colors.redSoft, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9 },
   thumbWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
   thumb: { width: 56, height: 56, borderRadius: 8, borderWidth: 1, borderColor: colors.line },
   thumbLabel: { color: colors.accent, fontWeight: '800', fontSize: 12.5 },

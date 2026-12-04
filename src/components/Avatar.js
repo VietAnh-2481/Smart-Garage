@@ -79,30 +79,70 @@ function CameraGlyph({ size = 12 }) {
   );
 }
 
-// Web: chọn tệp ảnh -> cắt vuông giữa ảnh -> thu nhỏ 192px -> JPEG
-function pickWeb() {
-  return new Promise((resolve, reject) => {
+// ---------- Web: chọn / chụp ảnh ----------
+// iPhone Safari: ô <input type=file> PHẢI nằm trong trang, nếu không sau khi chụp xong bấm "Sử dụng ảnh"
+// trình duyệt có thể không báo ảnh về. Gắn tạm vào trang, xong việc thì gỡ.
+function webPickFile(capture) {
+  return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.onchange = () => {
-      const file = input.files && input.files[0];
-      if (!file) return resolve(null);
-      if (file.size > 15 * 1024 * 1024) return reject(new Error('Ảnh quá lớn (tối đa 15 MB)'));
-      const img = new window.Image();
-      img.onload = () => {
-        const s = Math.min(img.width, img.height);
-        const c = document.createElement('canvas');
-        c.width = c.height = SIZE;
-        c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, SIZE, SIZE);
-        URL.revokeObjectURL(img.src);
-        resolve(c.toDataURL('image/jpeg', 0.8));
-      };
-      img.onerror = () => reject(new Error('Không đọc được ảnh này'));
-      img.src = URL.createObjectURL(file);
-    };
+    if (capture) input.setAttribute('capture', 'environment'); // điện thoại mở thẳng camera sau
+    input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;';
+    document.body.appendChild(input);
+    let done = false;
+    const finish = (f) => { if (done) return; done = true; setTimeout(() => input.remove(), 0); resolve(f || null); };
+    input.addEventListener('change', () => finish(input.files && input.files[0]));
+    input.addEventListener('cancel', () => finish(null));
     input.click();
   });
+}
+
+// Đọc ảnh (kể cả ảnh camera rất lớn, đúng chiều xoay) -> nguồn vẽ lên canvas
+async function webDecode(file) {
+  if (window.createImageBitmap) {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* thử cách khác */ }
+  }
+  const url = await new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result);
+    fr.onerror = () => rej(new Error('Không đọc được ảnh này'));
+    fr.readAsDataURL(file);
+  });
+  return new Promise((res, rej) => {
+    const img = new window.Image();
+    img.onload = () => res(img);
+    img.onerror = () => rej(new Error('Không đọc được ảnh này (thử chụp lại hoặc chọn ảnh JPG/PNG)'));
+    img.src = url;
+  });
+}
+
+// Thu nhỏ: square = cắt vuông giữa ảnh thành max x max; ngược lại giữ tỉ lệ, cạnh dài tối đa max
+async function webToJpeg(file, max, square, quality) {
+  if (file.size > 25 * 1024 * 1024) throw new Error('Ảnh quá lớn (tối đa 25 MB)');
+  const src = await webDecode(file);
+  const w = src.width, h = src.height;
+  const c = document.createElement('canvas');
+  const ctx = c.getContext('2d');
+  if (square) {
+    const s = Math.min(w, h);
+    c.width = c.height = max;
+    ctx.drawImage(src, (w - s) / 2, (h - s) / 2, s, s, 0, 0, max, max);
+  } else {
+    const k = Math.min(1, max / Math.max(w, h));
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+  }
+  if (src.close) src.close();
+  const out = c.toDataURL('image/jpeg', quality);
+  if (!out || out.length < 100) throw new Error('Không xử lý được ảnh này, thử lại');
+  return out;
+}
+
+// Ảnh đại diện trên web: chọn ảnh -> cắt vuông giữa -> 192px
+async function pickWeb() {
+  const file = await webPickFile(false);
+  return file ? webToJpeg(file, SIZE, true, 0.8) : null;
 }
 
 // Điện thoại: thư viện ảnh (cho cắt vuông) -> thu nhỏ 192px -> base64
@@ -120,34 +160,19 @@ async function pickNative() {
 export const pickAvatarImage = () => (Platform.OS === 'web' ? pickWeb() : pickNative());
 
 // Ảnh minh chứng (báo bận...): giữ tỉ lệ, cạnh dài tối đa `max` px, JPEG nén
-export function pickPhoto(max = 1000) {
+//   source: 'camera' = chụp ảnh mới bằng camera · 'library' = chọn ảnh có sẵn
+export function pickPhoto(max = 1000, source = 'library') {
   if (Platform.OS === 'web') {
-    return new Promise((resolve, reject) => {
-      const input = document.createElement('input');
-      input.type = 'file'; input.accept = 'image/*';
-      input.onchange = () => {
-        const file = input.files && input.files[0];
-        if (!file) return resolve(null);
-        const img = new window.Image();
-        img.onload = () => {
-          const k = Math.min(1, max / Math.max(img.width, img.height));
-          const c = document.createElement('canvas');
-          c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-          URL.revokeObjectURL(img.src);
-          resolve(c.toDataURL('image/jpeg', 0.72));
-        };
-        img.onerror = () => reject(new Error('Không đọc được ảnh này'));
-        img.src = URL.createObjectURL(file);
-      };
-      input.click();
-    });
+    return webPickFile(source === 'camera').then((file) => (file ? webToJpeg(file, max, false, 0.72) : null));
   }
   return (async () => {
     const Picker = require('expo-image-picker');
-    const perm = await Picker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) throw new Error('Cần quyền truy cập ảnh');
-    const r = await Picker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+    const cam = source === 'camera';
+    const perm = cam ? await Picker.requestCameraPermissionsAsync() : await Picker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) throw new Error(cam ? 'Cần quyền camera để chụp ảnh — bật trong Cài đặt điện thoại' : 'Cần quyền truy cập ảnh');
+    const r = cam
+      ? await Picker.launchCameraAsync({ mediaTypes: ['images'], quality: 1 })
+      : await Picker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
     if (r.canceled || !r.assets?.length) return null;
     const a = r.assets[0];
     const M = require('expo-image-manipulator');

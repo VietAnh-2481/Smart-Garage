@@ -448,8 +448,10 @@ test('TC-API-037 refund dispute: only the owner can complain, only the admin can
     const r = await call(`/reservations/refunds/${none}/${what}`, { method: 'POST', token: clientToken, body: { note: 'xin chao ban' } });
     assert.strictEqual(r.status, 403, 'người dùng không tự xử lý khoản hoàn: ' + what);
   }
-  const noProof = await call(`/reservations/refunds/${none}/done`, { method: 'POST', token: adminToken, body: {} });
-  assert.strictEqual(noProof.status, 400, 'admin phải kèm ảnh biên lai mới xác nhận đã hoàn');
+  const badProof = await call(`/reservations/refunds/${none}/done`, { method: 'POST', token: adminToken, body: { image: 'http://x/y.png' } });
+  assert.strictEqual(badProof.status, 400, 'ảnh biên lai (nếu gửi) phải là ảnh hợp lệ');
+  const recv = await call(`/reservations/refunds/${none}/received`, { method: 'POST', token: clientToken, body: {} });
+  assert.strictEqual(recv.status, 409, 'không xác nhận nhận tiền cho khoản không phải của mình');
   const noImg = await call(`/reservations/refunds/${none}/reply`, { method: 'POST', token: adminToken, body: { note: 'da chuyen roi' } });
   assert.strictEqual(noImg.status, 400, 'admin trả lời khiếu nại phải kèm ảnh bằng chứng');
 });

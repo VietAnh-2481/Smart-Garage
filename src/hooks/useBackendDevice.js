@@ -174,7 +174,7 @@ export function useBackendDevice() {
     if (!cfg?.token) return;
     // Kiểm tra định kỳ: máy chủ còn sống, tài khoản còn hiệu lực (bị khoá -> đăng xuất), số yêu cầu chờ duyệt
     const id = setInterval(() => {
-      api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setPendingControls(r.pendingControls || 0); setPendingMore({ late: r.pendingLate || 0, refunds: r.pendingRefunds || 0, deposits: r.pendingDeposits || 0, disputes: r.pendingDisputes || 0 }); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
+      api('/auth/me?lite=1').then((r) => { setUser((u) => ({ ...r.user, avatar: u ? u.avatar : null })); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setPendingControls(r.pendingControls || 0); setPendingMore({ late: r.pendingLate || 0, refunds: r.pendingRefunds || 0, deposits: r.pendingDeposits || 0, disputes: r.pendingDisputes || 0 }); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
     }, API_CHECK_MS);
     return () => clearInterval(id);
   }, [cfg, api]);
@@ -236,7 +236,7 @@ export function useBackendDevice() {
     backend: cfg, user, pendingCount, setPendingCount, pendingCards, pendingResets, unreadNotifs,
     pendingControls, setPendingControls, pendingMore, requestNotice,
     // Làm mới mọi số yêu cầu chờ xử lý (trang Xử lý yêu cầu gọi sau mỗi thao tác)
-    refreshCounts: () => api('/auth/me').then((r) => { setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0);
+    refreshCounts: () => api('/auth/me?lite=1').then((r) => { setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0);
       setPendingControls(r.pendingControls || 0); setPendingMore({ late: r.pendingLate || 0, refunds: r.pendingRefunds || 0, deposits: r.pendingDeposits || 0, disputes: r.pendingDisputes || 0 }); }).catch(() => {}), clearRequestNotice: () => setRequestNotice(null),
     requestTick, bumpRequests: () => setRequestTick((t) => t + 1), setUnreadNotifs, login, logout: () => logout(), api,
     refreshMe: () => api('/auth/me').then((r) => { setUser(r.user); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {}),
@@ -249,7 +249,7 @@ export function useBackendDevice() {
     reconnect: () => {
       mq.reconnectNow();
       if (cfgRef.current?.token) {
-        api('/auth/me').then((r) => { setUser(r.user); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setPendingControls(r.pendingControls || 0); setPendingMore({ late: r.pendingLate || 0, refunds: r.pendingRefunds || 0, deposits: r.pendingDeposits || 0, disputes: r.pendingDisputes || 0 }); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
+        api('/auth/me?lite=1').then((r) => { setUser((u) => ({ ...r.user, avatar: u ? u.avatar : null })); setPendingCount(r.pendingCount || 0); setPendingCards(r.pendingCards || 0); setPendingResets(r.pendingResets || 0); setPendingControls(r.pendingControls || 0); setPendingMore({ late: r.pendingLate || 0, refunds: r.pendingRefunds || 0, deposits: r.pendingDeposits || 0, disputes: r.pendingDisputes || 0 }); setUnreadNotifs(r.unreadNotifs || 0); }).catch(() => {});
       }
     },
   };

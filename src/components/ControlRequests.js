@@ -8,6 +8,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { colors } from '../theme';
 import { UserAvatar } from './Avatar';
+import { useRemoteImage } from './RemoteImage';
+
+// Ảnh đại diện người gửi: danh sách chỉ có đường dẫn, tải 1 lần rồi nhớ
+function ReqAvatar({ api, src }) {
+  return <UserAvatar user={{ avatar: useRemoteImage(api, src) }} size={36} />;
+}
 
 const STATUS = {
   pending: { text: 'Chờ duyệt', fg: colors.orange, bg: colors.orangeSoft },
@@ -93,7 +99,7 @@ export function ControlRequestsCard({ device, compact = false }) {
       {pending.length === 0 && admin ? <Text style={st.empty}>Không có yêu cầu nào đang chờ.</Text> : null}
       {pending.map((r) => (
         <View key={r.id} style={st.item}>
-          {admin ? <UserAvatar user={{ avatar: r.avatar }} size={36} /> : null}
+          {admin ? <ReqAvatar api={device.api} src={r.avatar} /> : null}
           <View style={{ flex: 1 }}>
             <Text style={st.label}>{r.label}</Text>
             <Text style={st.meta}>{admin ? `${r.fullName || r.username} · ` : ''}{ago(r.createdAt)}</Text>

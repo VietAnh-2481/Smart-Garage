@@ -248,6 +248,7 @@ function init() {
       await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reply_image TEXT`);
       await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reply_at TIMESTAMPTZ`);
       await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS reply_by TEXT`);
+      await db.query(`ALTER TABLE refunds ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ`); // người dùng xác nhận đã nhận tiền
       // Thông báo đẩy: mỗi máy cài app = 1 push token (1 người có thể nhiều máy)
       await db.query(`CREATE TABLE IF NOT EXISTS push_tokens (
         token       TEXT PRIMARY KEY,

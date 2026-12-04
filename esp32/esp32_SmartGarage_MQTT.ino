@@ -104,13 +104,42 @@ const unsigned long THOI_GIAN_ON_DINH_CHO_DO = 1500;   // tin hieu phai on dinh 
 // Dat ngang khe cua, mat huong ngang qua loi vao: xe/nguoi di qua -> phat hien (tam 2-30 cm).
 // OUT -> GPIO35 (chan chi doc) ; VCC -> 3V3 (KHONG cap 5V) ; GND -> GND
 #define LOI_VAO_PIN 35
+// Man OLED NHO 0.96" SSD1306 (bo kit) dat TRUOC CONG, sat dau doc the RC522:
+//   hien MA QR VAO/RA (doi 30 giay) xen ke man thong tin gara; quet the -> hien ket qua.
+// Chay tren bus I2C THU 2 (Wire1) -> khong trung dia chi 0x3C voi man lon SH1106 (GPIO21/22).
+//   SDA -> GPIO16 ; SCL -> GPIO17 ; VCC -> 3V3 ; GND -> GND   (khong cam -> firmware tu bo qua)
+#define OLED2_SDA 16
+#define OLED2_SCL 17
 // MH FC-51: OUT = LOW khi co vat can (den tren module SANG)
 const bool LOI_VAO_CO_VAT_KHI_LOW = true;
 const unsigned long THOI_GIAN_ON_DINH_LOI_VAO = 150;   // chong nhieu 150 ms (xe di qua nhanh)
 const unsigned long DONG_CUA_SAU_KHI_XE_QUA = 3000;    // xe qua het cua -> 3 giay sau dong cua
 const unsigned long THOI_GIAN_XAC_DINH_HUONG = 15000;  // qua cua roi trong 15 giay cho do doi -> biet VAO/RA
 
-U8G2_SH1106_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
+U8G2_SH1106_128X64_NONAME_F_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);   // man LON ben trong (Wire, GPIO21/22)
+
+// Man NHO o cong: SSD1306 128x64 tren Wire1. Ban ESP32 core 3.x khong bat san "2ND_HW_I2C"
+// cua U8g2 nen tu viet ham gui byte qua Wire1 (van la I2C phan cung, nhanh nhu man lon).
+uint8_t guiByteWire1(u8x8_t* u8x8, uint8_t msg, uint8_t soByte, void* duLieu) {
+  switch (msg) {
+    case U8X8_MSG_BYTE_SEND:           Wire1.write((uint8_t*)duLieu, (int)soByte); break;
+    case U8X8_MSG_BYTE_INIT:           break;   // Wire1.begin(16, 17) da goi trong setup()
+    case U8X8_MSG_BYTE_SET_DC:         break;
+    case U8X8_MSG_BYTE_START_TRANSFER: Wire1.beginTransmission(u8x8_GetI2CAddress(u8x8) >> 1); break;
+    case U8X8_MSG_BYTE_END_TRANSFER:   Wire1.endTransmission(); break;
+    default: return 0;
+  }
+  return 1;
+}
+class ManHinhCong : public U8G2 {
+ public:
+  ManHinhCong() : U8G2() {
+    u8g2_Setup_ssd1306_i2c_128x64_noname_f(&u8g2, U8G2_R0, guiByteWire1, u8x8_gpio_and_delay_arduino);
+  }
+};
+ManHinhCong oledCong;
+bool coManCong = false;   // tim thay man nho luc khoi dong
+U8G2* ve = &oled;         // man dang duoc ve: moi ham ve*() deu ve len man nay (2 man cung 128x64)
 DHT dht(DHT_PIN, DHT_TYPE);
 MFRC522 rfid(RFID_SS_PIN, RFID_RST_PIN);
 Adafruit_NeoPixel ring(RING_LED_COUNT, RING_LED_PIN, NEO_GRB + NEO_KHZ800);
@@ -259,7 +288,10 @@ void capNhatTrangThai(bool batQuat) {
 }
 
 // =====================================================================
-// MAN HINH OLED SH1106 128x64 — dat o cua ra vao nha xe
+// HAI MAN HINH OLED 128x64 (cac ham ve*() ve len man ma con tro "ve" dang chi)
+//   Man LON SH1106 1.3" (ben trong): thong tin gara + man tam + MA QR THANH TOAN
+//   Man NHO SSD1306 0.96" (truoc cong): MA QR VAO/RA <-> thong tin gara, quet the hien ket qua
+//   (khong co man nho -> man lon xen ke ma QR vao/ra nhu truoc)
 //   Tieu de 2 dong: "SmartGarage N7-ST23A" can giua / cham ket noi + gio (trai), thu ngay (phai)
 //   Man hinh chinh: nhiet do, do am (chu lon) + dong trang thai (chu chay)
 //   Man hinh tam (4 giay): quet the hop le / the la / bao dong / da ket noi Wi-Fi
@@ -287,9 +319,9 @@ void hienManHinhThe(int loai, const String& noiDung, unsigned long thoiGian = 40
 // Ve chuoi tai (x, y) trong vung rong w. Chuoi dai hon w thi chay ngang:
 // dung 1,2 giay o dau, roi chay ~30 px/giay, lap lai lien tuc.
 void veChuChay(int x, int y, int w, const String& s, bool utf8 = false) {
-  int tw = utf8 ? oled.getUTF8Width(s.c_str()) : oled.getStrWidth(s.c_str());
+  int tw = utf8 ? ve->getUTF8Width(s.c_str()) : ve->getStrWidth(s.c_str());
   if (tw <= w) {
-    if (utf8) oled.drawUTF8(x, y, s.c_str()); else oled.drawStr(x, y, s.c_str());
+    if (utf8) ve->drawUTF8(x, y, s.c_str()); else ve->drawStr(x, y, s.c_str());
     return;
   }
   const int KHOANG_CACH = 28;              // khoang trong giua 2 lan lap
@@ -297,27 +329,27 @@ void veChuChay(int x, int y, int w, const String& s, bool utf8 = false) {
   unsigned long chuKy = (unsigned long)(tw + KHOANG_CACH) * MS_MOI_PX + DUNG;
   unsigned long pha = millis() % chuKy;
   int lech = pha < DUNG ? 0 : (int)((pha - DUNG) / MS_MOI_PX);
-  oled.setClipWindow(x, y - oled.getAscent() - 1, x + w, y - oled.getDescent() + 1);
+  ve->setClipWindow(x, y - ve->getAscent() - 1, x + w, y - ve->getDescent() + 1);
   for (int k = 0; k < 2; k++) {
     int xx = x - lech + k * (tw + KHOANG_CACH);
-    if (utf8) oled.drawUTF8(xx, y, s.c_str()); else oled.drawStr(xx, y, s.c_str());
+    if (utf8) ve->drawUTF8(xx, y, s.c_str()); else ve->drawStr(xx, y, s.c_str());
   }
-  oled.setMaxClipWindow();
+  ve->setMaxClipWindow();
 }
 
 // Can giua 1 dong chu (chuoi ngan); dai qua thi chay chu
 void veGiua(int y, const String& s, bool utf8 = false) {
-  int tw = utf8 ? oled.getUTF8Width(s.c_str()) : oled.getStrWidth(s.c_str());
-  if (tw <= 128) { int x = (128 - tw) / 2; if (utf8) oled.drawUTF8(x, y, s.c_str()); else oled.drawStr(x, y, s.c_str()); }
+  int tw = utf8 ? ve->getUTF8Width(s.c_str()) : ve->getStrWidth(s.c_str());
+  if (tw <= 128) { int x = (128 - tw) / 2; if (utf8) ve->drawUTF8(x, y, s.c_str()); else ve->drawStr(x, y, s.c_str()); }
   else veChuChay(0, y, 128, s, utf8);
 }
 
 // Chu "dam" cho font khong co ban dam (vd. font tieng Viet): ve 2 lan lech nhau 1 px
 void veGiuaDam(int y, const String& s, bool utf8 = false) {
-  int tw = (utf8 ? oled.getUTF8Width(s.c_str()) : oled.getStrWidth(s.c_str())) + 1;
+  int tw = (utf8 ? ve->getUTF8Width(s.c_str()) : ve->getStrWidth(s.c_str())) + 1;
   if (tw <= 128) {
     int x = (128 - tw) / 2;
-    for (int d = 0; d <= 1; d++) { if (utf8) oled.drawUTF8(x + d, y, s.c_str()); else oled.drawStr(x + d, y, s.c_str()); }
+    for (int d = 0; d <= 1; d++) { if (utf8) ve->drawUTF8(x + d, y, s.c_str()); else ve->drawStr(x + d, y, s.c_str()); }
   } else {
     veChuChay(0, y, 127, s, utf8);
     veChuChay(1, y, 127, s, utf8);
@@ -337,32 +369,32 @@ void veTieuDe() {
     snprintf(ngay, sizeof(ngay), "%s %02d/%02d", thu, ti.tm_mday, ti.tm_mon + 1);
   }
   // Dong 1 (can giua): "SmartGarage" in dam + "N7-ST23A" chu thuong, nho hon
-  oled.setFont(u8g2_font_helvB08_tr);
-  int w1 = oled.getStrWidth(TEN_GARA);
-  oled.setFont(u8g2_font_5x8_tr);
-  int w2 = oled.getStrWidth(MA_GARA);
+  ve->setFont(u8g2_font_helvB08_tr);
+  int w1 = ve->getStrWidth(TEN_GARA);
+  ve->setFont(u8g2_font_5x8_tr);
+  int w2 = ve->getStrWidth(MA_GARA);
   int x0 = max(0, (128 - (w1 + 4 + w2)) / 2);
-  oled.drawStr(x0 + w1 + 4, 10, MA_GARA);
-  oled.setFont(u8g2_font_helvB08_tr);
-  oled.drawStr(x0, 10, TEN_GARA);
+  ve->drawStr(x0 + w1 + 4, 10, MA_GARA);
+  ve->setFont(u8g2_font_helvB08_tr);
+  ve->drawStr(x0, 10, TEN_GARA);
   // Dong 2: cham ket noi + gio (trai) · thu ngay/thang (phai)
   bool online = WiFi.status() == WL_CONNECTED && mqtt.connected();
-  if (online) oled.drawDisc(2, 18, 2); else oled.drawCircle(2, 18, 2);
-  oled.setFont(u8g2_font_6x10_tf);
-  oled.drawStr(8, 22, gio);
-  oled.drawStr(128 - oled.getStrWidth(ngay), 22, ngay);
-  oled.drawHLine(0, 25, 128);
+  if (online) ve->drawDisc(2, 18, 2); else ve->drawCircle(2, 18, 2);
+  ve->setFont(u8g2_font_6x10_tf);
+  ve->drawStr(8, 22, gio);
+  ve->drawStr(128 - ve->getStrWidth(ngay), 22, ngay);
+  ve->drawHLine(0, 25, 128);
 }
 
 // Khung BAO DONG nhap nhay (dung chung cho PIR va the la)
 void veBaoDong(const String& dongDuoi) {
   bool sang = (millis() / 350) % 2;
-  if (sang) { oled.drawRBox(0, 27, 128, 23, 4); oled.setDrawColor(0); }
-  else oled.drawRFrame(0, 27, 128, 23, 4);
-  oled.setFont(u8g2_font_helvB12_tr);
+  if (sang) { ve->drawRBox(0, 27, 128, 23, 4); ve->setDrawColor(0); }
+  else ve->drawRFrame(0, 27, 128, 23, 4);
+  ve->setFont(u8g2_font_helvB12_tr);
   veGiua(44, "BAO DONG!");
-  oled.setDrawColor(1);
-  oled.setFont(u8g2_font_6x10_tf);
+  ve->setDrawColor(1);
+  ve->setFont(u8g2_font_6x10_tf);
   veChuChay(0, 62, 128, dongDuoi);
 }
 
@@ -375,40 +407,40 @@ void veManHinhChinh() {
     return;
   }
   if (camBienLoi) {
-    oled.setFont(u8g2_font_helvB08_tr);
+    ve->setFont(u8g2_font_helvB08_tr);
     veGiua(37, "LOI CAM BIEN");
-    oled.setFont(u8g2_font_6x10_tf);
+    ve->setFont(u8g2_font_6x10_tf);
     veChuChay(0, 48, 128, "Khong doc duoc DHT11 - kiem tra day DATA / VCC / GND");
   } else {
     // 3 cot: NHIET DO | DO AM | BAI XE (nhan nho + gia tri)
-    oled.setFont(u8g2_font_5x7_tr);
-    oled.drawStr(0, 34, "NHIET DO");
-    oled.drawStr(47, 34, "DO AM");
-    oled.drawStr(89, 34, "BAI XE");
+    ve->setFont(u8g2_font_5x7_tr);
+    ve->drawStr(0, 34, "NHIET DO");
+    ve->drawStr(47, 34, "DO AM");
+    ve->drawStr(89, 34, "BAI XE");
     char t[8];
     if (isnan(nhietDo)) strcpy(t, "--.-"); else snprintf(t, sizeof(t), "%.1f", nhietDo);
-    oled.setFont(u8g2_font_helvB10_tr);
-    oled.drawStr(0, 47, t);
-    int tw = oled.getStrWidth(t);
-    oled.drawCircle(tw + 3, 38, 1);                 // ky hieu do
+    ve->setFont(u8g2_font_helvB10_tr);
+    ve->drawStr(0, 47, t);
+    int tw = ve->getStrWidth(t);
+    ve->drawCircle(tw + 3, 38, 1);                 // ky hieu do
     char h[6];
     if (isnan(doAm)) strcpy(h, "--"); else snprintf(h, sizeof(h), "%d%%", (int)round(doAm));
-    oled.drawStr(47, 47, h);
+    ve->drawStr(47, 47, h);
     char bx[8];
     snprintf(bx, sizeof(bx), "%d/%d", soChoTrong(), SO_CHO_DO);
-    oled.drawStr(92, 47, bx);                       // so cho con trong / tong so cho
-    oled.drawVLine(42, 28, 21);
-    oled.drawVLine(84, 28, 21);
+    ve->drawStr(92, 47, bx);                       // so cho con trong / tong so cho
+    ve->drawVLine(42, 28, 21);
+    ve->drawVLine(84, 28, 21);
   }
   // Dong trang thai (chay chu khi dai qua man hinh)
-  oled.drawHLine(0, 51, 128);
+  ve->drawHLine(0, 51, 128);
   String st = String("Quat ") + (quatDangBat ? "BAT" : "TAT") + (cheDoTuDong ? " (tu dong)" : " (tay)") +
               " \xc2\xb7 Cua " + (cuaMo ? "MO" : "DONG") +
               " \xc2\xb7 Bao ve " + (baoVeBat ? "BAT" : "TAT") +
               " \xc2\xb7 Den " + (denDangBat ? "BAT" : "TAT") +
               " \xc2\xb7 P1 " + (choCoXe[0] ? "co xe" : "trong") + " \xc2\xb7 P2 " + (choCoXe[1] ? "co xe" : "trong") +
               (coVatDuoiCua ? " \xc2\xb7 XE DANG QUA CUA" : "");
-  oled.setFont(u8g2_font_6x10_tf);
+  ve->setFont(u8g2_font_6x10_tf);
   veChuChay(0, 62, 128, st, true);
 }
 
@@ -417,22 +449,22 @@ void veManHinhThe() {
   veTieuDe();
   switch (loaiManHinhThe) {
     case 1:   // the hop le
-      oled.setFont(u8g2_font_5x7_tr);
+      ve->setFont(u8g2_font_5x7_tr);
       veGiua(34, "THE HOP LE - XIN CHAO");
-      oled.setFont(u8g2_font_unifont_t_vietnamese2);   // ten tieng Viet co dau
+      ve->setFont(u8g2_font_unifont_t_vietnamese2);   // ten tieng Viet co dau
       veGiuaDam(50, noiDungManHinhThe, true);   // ten chu the in dam
-      oled.setFont(u8g2_font_5x7_tr);
+      ve->setFont(u8g2_font_5x7_tr);
       // The hop le LUON mo cua (ke ca bai day) -> chi nhac tinh trang cho do
       veGiua(62, baiDay() ? "Bai day - moi lay xe ra" : (String("Con ") + soChoTrong() + " cho trong - moi vao").c_str());
       break;
     case 2:   // the la - canh bao
-      oled.drawRBox(0, 27, 128, 23, 4);
-      oled.setDrawColor(0);
-      oled.setFont(u8g2_font_helvB08_tr);
+      ve->drawRBox(0, 27, 128, 23, 4);
+      ve->setDrawColor(0);
+      ve->setFont(u8g2_font_helvB08_tr);
       veGiua(37, "THE KHONG HOP LE");
-      oled.setFont(u8g2_font_6x10_tf);
+      ve->setFont(u8g2_font_6x10_tf);
       veGiua(48, "Canh bao " + String(soLanTheLa) + "/" + String(SO_LAN_THE_LA_BAO_DONG));
-      oled.setDrawColor(1);
+      ve->setDrawColor(1);
       veChuChay(0, 62, 128, "Quet them 1 lan se bao dong - the " + noiDungManHinhThe);
       break;
     case 3:   // bao dong vi the la
@@ -444,26 +476,26 @@ void veManHinhThe() {
       String d1 = vach >= 0 ? noiDungManHinhThe.substring(0, vach) : noiDungManHinhThe;
       String d2 = vach >= 0 ? noiDungManHinhThe.substring(vach + 1) : String("");
       if (loaiManHinhThe == 6) {
-        oled.drawRBox(0, 27, 128, 24, 4);
-        oled.setDrawColor(0);
-        oled.setFont(u8g2_font_helvB10_tr);
+        ve->drawRBox(0, 27, 128, 24, 4);
+        ve->setDrawColor(0);
+        ve->setFont(u8g2_font_helvB10_tr);
         veGiua(44, d1);
-        oled.setDrawColor(1);
+        ve->setDrawColor(1);
       } else {
-        oled.setFont(u8g2_font_helvB10_tr);
+        ve->setFont(u8g2_font_helvB10_tr);
         veGiua(44, d1);
       }
-      oled.setFont(u8g2_font_6x10_tf);
+      ve->setFont(u8g2_font_6x10_tf);
       veGiua(62, d2);
       break;
     }
     case 4: { // da ket noi Wi-Fi: "ten mang|IP"
       int vach = noiDungManHinhThe.indexOf('|');
-      oled.setFont(u8g2_font_helvB08_tr);
+      ve->setFont(u8g2_font_helvB08_tr);
       veGiua(36, "DA KET NOI");
-      oled.setFont(u8g2_font_6x10_tf);
+      ve->setFont(u8g2_font_6x10_tf);
       veGiua(48, "Wi-Fi: " + noiDungManHinhThe.substring(0, vach));
-      oled.setFont(u8g2_font_5x7_tr);
+      ve->setFont(u8g2_font_5x7_tr);
       veGiua(60, noiDungManHinhThe.substring(vach + 1));
       break;
     }
@@ -534,27 +566,27 @@ void veManHinhQR() {
   int vien = n * 2 + 8 <= 64 ? 4 : 2;          // le trang quanh QR
   int canh = n * 2 + vien * 2;
   int x0 = 1, y0 = (64 - canh) / 2;
-  oled.drawBox(x0, y0, canh, canh);            // nen trang
-  oled.setDrawColor(0);
+  ve->drawBox(x0, y0, canh, canh);            // nen trang
+  ve->setDrawColor(0);
   for (int y = 0; y < n; y++)
     for (int x = 0; x < n; x++)
-      if (oQR[y * n + x]) oled.drawBox(x0 + vien + x * 2, y0 + vien + y * 2, 2, 2);
-  oled.setDrawColor(1);
+      if (oQR[y * n + x]) ve->drawBox(x0 + vien + x * 2, y0 + vien + y * 2, 2, 2);
+  ve->setDrawColor(1);
   int xc = x0 + canh + 4, wc = 128 - xc;      // cot chu ben phai
-  oled.setFont(u8g2_font_helvB08_tr);
-  oled.drawStr(xc, 11, "QUET QR");
-  oled.setFont(u8g2_font_5x7_tr);
-  oled.drawStr(xc, 21, "de VAO / RA");
-  oled.drawStr(xc, 30, "khi quen the");
-  oled.setFont(u8g2_font_helvB10_tr);
-  int tw = oled.getStrWidth(maCongHienTai.c_str());
-  oled.drawStr(xc + max(0, (wc - tw) / 2), 46, maCongHienTai.c_str());
+  ve->setFont(u8g2_font_helvB08_tr);
+  ve->drawStr(xc, 11, "QUET QR");
+  ve->setFont(u8g2_font_5x7_tr);
+  ve->drawStr(xc, 21, "de VAO / RA");
+  ve->drawStr(xc, 30, "khi quen the");
+  ve->setFont(u8g2_font_helvB10_tr);
+  int tw = ve->getStrWidth(maCongHienTai.c_str());
+  ve->drawStr(xc + max(0, (wc - tw) / 2), 46, maCongHienTai.c_str());
   // thanh dem nguoc: ma con hieu luc bao lau
   int conLai = BUOC_MA_CONG - (int)(time(nullptr) % BUOC_MA_CONG);
-  oled.drawFrame(xc, 51, wc - 2, 4);
-  oled.drawBox(xc, 51, (wc - 2) * conLai / BUOC_MA_CONG, 4);
-  oled.setFont(u8g2_font_5x7_tr);
-  oled.drawStr(xc, 63, "hoac nhap ma");
+  ve->drawFrame(xc, 51, wc - 2, 4);
+  ve->drawBox(xc, 51, (wc - 2) * conLai / BUOC_MA_CONG, 4);
+  ve->setFont(u8g2_font_5x7_tr);
+  ve->drawStr(xc, 63, "hoac nhap ma");
 }
 
 // ---------------------------------------------------------------------
@@ -589,65 +621,116 @@ void veManHinhThanhToan() {
   int le = 3;                                    // le trang quanh ma
   int canh = viTri(n) + le * 2;
   int x0 = 0, y0 = (64 - canh) / 2;
-  oled.drawBox(x0, y0, canh, canh);              // nen trang
-  oled.setDrawColor(0);
+  ve->drawBox(x0, y0, canh, canh);              // nen trang
+  ve->setDrawColor(0);
   for (int y = 0; y < n; y++)
     for (int x = 0; x < n; x++)
       if (oQRTT[y * n + x])
-        oled.drawBox(x0 + le + viTri(x), y0 + le + viTri(y), viTri(x + 1) - viTri(x), viTri(y + 1) - viTri(y));
-  oled.setDrawColor(1);
+        ve->drawBox(x0 + le + viTri(x), y0 + le + viTri(y), viTri(x + 1) - viTri(x), viTri(y + 1) - viTri(y));
+  ve->setDrawColor(1);
   int xc = canh + 3, wc = 128 - xc;
-  oled.setFont(u8g2_font_helvB08_tr);
-  oled.drawStr(xc, 9, ttTieuDe.c_str());
-  oled.setFont(u8g2_font_helvB10_tr);
-  if (oled.getStrWidth(ttSoTien.c_str()) > wc) oled.setFont(u8g2_font_helvB08_tr);
-  oled.drawStr(xc, 24, ttSoTien.c_str());
-  oled.setFont(u8g2_font_5x7_tr);
-  oled.drawStr(xc, 34, "Noi dung CK:");
-  oled.setFont(u8g2_font_6x10_tf);
-  oled.drawStr(xc, 45, ttMa.c_str());
-  oled.setFont(u8g2_font_5x7_tr);
-  oled.drawStr(xc, 55, "Tra xong ->");
-  oled.drawStr(xc, 63, "cong tu mo");
+  ve->setFont(u8g2_font_helvB08_tr);
+  ve->drawStr(xc, 9, ttTieuDe.c_str());
+  ve->setFont(u8g2_font_helvB10_tr);
+  if (ve->getStrWidth(ttSoTien.c_str()) > wc) ve->setFont(u8g2_font_helvB08_tr);
+  ve->drawStr(xc, 24, ttSoTien.c_str());
+  ve->setFont(u8g2_font_5x7_tr);
+  ve->drawStr(xc, 34, "Noi dung CK:");
+  ve->setFont(u8g2_font_6x10_tf);
+  ve->drawStr(xc, 45, ttMa.c_str());
+  ve->setFont(u8g2_font_5x7_tr);
+  ve->drawStr(xc, 55, "Tra xong ->");
+  ve->drawStr(xc, 63, "cong tu mo");
 }
 
 // Huong dan cai Wi-Fi (khi ESP32 dang phat "SmartGarage-Setup")
 void veCaiDatWiFi() {
   veTieuDe();
-  oled.setFont(u8g2_font_helvB08_tr);
+  ve->setFont(u8g2_font_helvB08_tr);
   veGiua(35, "CAI DAT WI-FI");
-  oled.setFont(u8g2_font_6x10_tf);
+  ve->setFont(u8g2_font_6x10_tf);
   veChuChay(0, 45, 128, String("Ket noi Wi-Fi: ") + WIFI_SETUP_AP + "  -  Mat khau: " + WIFI_SETUP_PASS);
   veChuChay(0, 55, 128, "Mo 192.168.4.1 tren dien thoai, chon Wi-Fi nha ban va nhap mat khau");
-  oled.setFont(u8g2_font_5x7_tr);
+  ve->setFont(u8g2_font_5x7_tr);
   veGiua(64, "Giu nut BOOT 3s de xoa Wi-Fi");
 }
 
+// Ve cung 1 noi dung len ca 2 man ngay lap tuc (khoi dong, dang kiem tra the, xoa Wi-Fi)
+void veLenCaHai(void (*veNoiDung)()) {
+  U8G2* cacMan[2] = { &oled, &oledCong };
+  for (int i = 0; i < (coManCong ? 2 : 1); i++) {
+    ve = cacMan[i];
+    ve->clearBuffer();
+    veNoiDung();
+    ve->sendBuffer();
+  }
+  ve = &oled;
+}
+
 // Man hinh khoi dong (dung trong setup, ve ngay lap tuc)
-void veKhoiDong(const char* dong) {
-  oled.clearBuffer();
-  oled.setFont(u8g2_font_helvB10_tr);
+const char* dongKhoiDong = "";
+void veNoiDungKhoiDong() {
+  ve->setFont(u8g2_font_helvB10_tr);
   veGiua(24, TEN_GARA);
-  oled.setFont(u8g2_font_5x7_tr);
+  ve->setFont(u8g2_font_5x7_tr);
   veGiua(34, MA_GARA);
-  oled.drawHLine(24, 39, 80);
-  oled.setFont(u8g2_font_6x10_tf);
-  veGiua(54, dong);
-  oled.sendBuffer();
+  ve->drawHLine(24, 39, 80);
+  ve->setFont(u8g2_font_6x10_tf);
+  veGiua(54, dongKhoiDong);
+}
+void veKhoiDong(const char* dong) {
+  dongKhoiDong = dong;
+  veLenCaHai(veNoiDungKhoiDong);
+}
+
+// Man nho khi can tra phi: ma QR thanh toan chi o man LON -> man nho nhac nguoi dung nhin vao do
+void veNhacThanhToan() {
+  veTieuDe();
+  ve->drawRBox(0, 27, 128, 24, 4);
+  ve->setDrawColor(0);
+  ve->setFont(u8g2_font_helvB10_tr);
+  veGiua(44, "PHI " + ttSoTien);
+  ve->setDrawColor(1);
+  ve->setFont(u8g2_font_6x10_tf);
+  veChuChay(0, 62, 128, "Quet ma QR tren man hinh lon de tra - noi dung CK " + ttMa);
+}
+
+bool dangCoManTam() { return (long)(hetManHinhThe - millis()) > 0; }
+
+// Man LON (ben trong): thong tin + man tam + MA QR THANH TOAN
+void veManLon() {
+  if (dangCaiDatWiFi) veCaiDatWiFi();
+  else if (dangCoManTam() && loaiManHinhThe == 7) veManHinhThanhToan();
+  else if (dangCoManTam()) veManHinhThe();
+  else if (!coManCong && coMaCong() && !dangBaoDong && (millis() / 1000) % 20 >= 8) veManHinhQR();
+  else veManHinhChinh();
+}
+
+// Man NHO (truoc cong): MA QR VAO/RA 10 giay <-> thong tin gara 5 giay, lap lai.
+// Quet the / bao dong / can tra phi -> hien ngay, het thi quay lai luan phien.
+const unsigned long MAN_NHO_QR_MS = 10000;
+const unsigned long MAN_NHO_THONG_TIN_MS = 5000;
+void veManNho() {
+  if (dangCaiDatWiFi) veCaiDatWiFi();
+  else if (dangCoManTam() && loaiManHinhThe == 7) veNhacThanhToan();
+  else if (dangCoManTam()) veManHinhThe();
+  else if (dangBaoDong || !coMaCong()) veManHinhChinh();
+  else if (millis() % (MAN_NHO_QR_MS + MAN_NHO_THONG_TIN_MS) < MAN_NHO_QR_MS) veManHinhQR();
+  else veManHinhChinh();
 }
 
 // Goi lien tuc trong loop(): chon man hinh phu hop va ve lai ~12 khung hinh/giay
 void capNhatOLED() {
-  static unsigned long lanVe = 0;
-  if (millis() - lanVe < 80) return;
-  lanVe = millis();
-  oled.clearBuffer();
-  if (dangCaiDatWiFi) veCaiDatWiFi();
-  else if ((long)(hetManHinhThe - millis()) > 0 && loaiManHinhThe == 7) veManHinhThanhToan();
-  else if ((long)(hetManHinhThe - millis()) > 0) veManHinhThe();
-  else if (coMaCong() && !dangBaoDong && (millis() / 1000) % 20 >= 8) veManHinhQR();
-  else veManHinhChinh();
-  oled.sendBuffer();
+  static unsigned long lanVeLon = 0, lanVeNho = 0;
+  unsigned long bay_gio = millis();
+  if (bay_gio - lanVeLon >= 80) {            // man lon ~12 khung/giay
+    lanVeLon = bay_gio;
+    ve = &oled; oled.clearBuffer(); veManLon(); oled.sendBuffer();
+  } else if (coManCong && bay_gio - lanVeNho >= 150) {   // man nho ~7 khung/giay, ve xen ke de loop khong bi cham
+    lanVeNho = bay_gio;
+    ve = &oledCong; oledCong.clearBuffer(); veManNho(); oledCong.sendBuffer();
+    ve = &oled;
+  }
 }
 
 void docCamBien() {
@@ -1365,10 +1448,11 @@ int postBackend(const char* duongDan, const String& json) {
 String hoiBackendQuetThe(const String& uid) {
   if (!BACKEND_URL[0] || WiFi.status() != WL_CONNECTED) return "";
   // Hien "dang kiem tra" ngay de nguoi dung biet dang xu ly
-  oled.clearBuffer(); veTieuDe();
-  oled.setFont(u8g2_font_helvB08_tr); veGiua(44, "DANG KIEM TRA...");
-  oled.setFont(u8g2_font_5x7_tr); veGiua(58, "Vao / ra - phi gui xe");
-  oled.sendBuffer();
+  veLenCaHai([]() {
+    veTieuDe();
+    ve->setFont(u8g2_font_helvB08_tr); veGiua(44, "DANG KIEM TRA...");
+    ve->setFont(u8g2_font_5x7_tr); veGiua(58, "Vao / ra - phi gui xe");
+  });
   tlsBackend.setInsecure();
   HTTPClient http;
   http.setReuse(true);
@@ -1448,7 +1532,7 @@ void kiemTraNutResetWiFi() {
     if (nhanLuc == 0) nhanLuc = millis();
     if (millis() - nhanLuc >= 3000) {
       Serial.println("[WIFI] Xoa Wi-Fi da luu, khoi dong lai...");
-      oled.clearBuffer(); oled.setFont(u8g2_font_6x10_tf); oled.drawStr(10, 35, "XOA WI-FI DA LUU..."); oled.sendBuffer();
+      veLenCaHai([]() { ve->setFont(u8g2_font_6x10_tf); ve->drawStr(10, 35, "XOA WI-FI DA LUU..."); });
       wm.resetSettings();
       delay(800);
       ESP.restart();
@@ -1482,6 +1566,15 @@ void setup() {
   oled.setBusClock(400000);   // I2C 400 kHz: ve lai nhanh, chu chay muot
   oled.begin();
   oled.enableUTF8Print();
+  // Man nho truoc cong: bus I2C thu 2. Tu do dia chi 0x3C (pho bien) hoac 0x3D.
+  Wire1.begin(OLED2_SDA, OLED2_SCL, 400000);
+  for (uint8_t diaChi : { 0x3C, 0x3D }) {
+    Wire1.beginTransmission(diaChi);
+    if (Wire1.endTransmission() == 0) { oledCong.setI2CAddress(diaChi << 1); coManCong = true; break; }
+  }
+  if (coManCong) { oledCong.begin(); oledCong.enableUTF8Print(); }
+  Serial.println(coManCong ? "[OLED] Man nho truoc cong: OK (SDA GPIO16, SCL GPIO17)"
+                           : "[OLED] Khong thay man nho (GPIO16/17) -> ma QR vao/ra hien o man lon");
   dht.begin();
   pinMode(PIR_PIN, INPUT);
   pinMode(BUZZER_PIN, OUTPUT);

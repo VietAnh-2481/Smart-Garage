@@ -15,6 +15,7 @@ import { Button, Card, Hint, Tag } from '../components/ui';
 import { describeAt, describeLeft } from '../components/WheelPicker';
 import SlotTimePicker from '../components/SlotTimePicker';
 import { pickPhoto } from '../components/Avatar';
+import { useRemoteImage } from '../components/RemoteImage';
 import { AdminDisputes, AdminRefunds, MyRefunds } from '../components/Refunds';
 import TransferBox from '../components/TransferBox';
 import { Image } from 'react-native';
@@ -305,7 +306,7 @@ function LateBox({ r, device, onDone }) {
       setOpen(false); setReason(''); setImg(null); onDone?.();
     } catch (e) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
   };
-  const attach = async () => { try { const d = await pickPhoto(1000); if (d) setImg(d); } catch (e) { setMsg({ ok: false, text: e.message }); } };
+  const attach = async (source) => { try { const d = await pickPhoto(1000, source); if (d) setImg(d); } catch (e) { setMsg({ ok: false, text: e.message }); } };
   return (
     <View style={{ marginTop: 6 }}>
       {late ? <Text style={[st.lateTag, { color: LATE_STATUS[late.status]?.[1] }]}>
@@ -318,7 +319,8 @@ function LateBox({ r, device, onDone }) {
           <TextInput value={reason} onChangeText={setReason} multiline placeholder="Lý do chính đáng (kẹt xe, việc gấp, xe hỏng...)"
             placeholderTextColor={colors.faint} style={st.lateInput} maxLength={500} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <Pressable onPress={attach} style={st.lateAttach}><Text style={st.lateAttachText}>{img ? 'Đổi ảnh' : 'Đính kèm ảnh minh chứng'}</Text></Pressable>
+            <Pressable onPress={() => attach('camera')} style={st.lateAttach}><Text style={st.lateAttachText}>{img ? 'Chụp lại' : 'Chụp ảnh minh chứng'}</Text></Pressable>
+            <Pressable onPress={() => attach('library')} style={st.lateAttach}><Text style={st.lateAttachText}>{img ? 'Chọn ảnh khác' : 'Chọn từ thư viện'}</Text></Pressable>
             {img ? <Image source={{ uri: img }} style={{ width: 54, height: 54, borderRadius: 8 }} /> : null}
             {img ? <Pressable onPress={() => setImg(null)}><Text style={{ color: colors.red, fontWeight: '700', fontSize: 12.5 }}>Bỏ ảnh</Text></Pressable> : null}
           </View>
@@ -332,6 +334,13 @@ function LateBox({ r, device, onDone }) {
       )}
     </View>
   );
+}
+
+// Ảnh minh chứng báo bận: danh sách chỉ gửi đường dẫn, tải ảnh 1 lần
+function LateImage({ api, src, size }) {
+  const uri = useRemoteImage(api, src);
+  const box = { width: size, height: size, borderRadius: 10 };
+  return uri ? <Image source={{ uri }} style={box} resizeMode="cover" /> : <View style={[st.noImg, box]} />;
 }
 
 // Admin: duyệt báo bận -> gia hạn giữ chỗ
@@ -358,7 +367,7 @@ export function LateRequests({ device, onChange }) {
           <View style={{ flexDirection: 'row', gap: 10 }}>
             {l.image ? (
               <Pressable onPress={() => setZoom(zoom === l.id ? null : l.id)}>
-                <Image source={{ uri: l.image }} style={{ width: zoom === l.id ? 220 : 64, height: zoom === l.id ? 220 : 64, borderRadius: 10 }} resizeMode="cover" />
+                <LateImage api={device.api} src={l.image} size={zoom === l.id ? 220 : 64} />
               </Pressable>
             ) : <View style={st.noImg}><Text style={{ color: colors.faint, fontSize: 11 }}>Không ảnh</Text></View>}
             <View style={{ flex: 1 }}>
